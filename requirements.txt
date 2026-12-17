@@ -1,11 +1,14 @@
 # requirements for OmniVision project (C2 Karargah / CUDA)
-# Kurulum: pip install -r requirements.txt
+# Kurulum (2 adim). Windows'ta PyPI'deki torch CPU surumudur; CUDA icin once torch'u CUDA indeksinden kur:
+#   pip install torch torchvision --index-url https://download.pytorch.org/whl/cu128
+#   pip install -r requirements.txt
+# Surucu < 570 ise cu128 yerine cu126 kullan. (Eski 'torch==2.6.0+cu124' sabitlemesi Python 3.14'te kurulamiyordu.)
 
---extra-index-url https://download.pytorch.org/whl/cu124
 
 opencv-python
 ultralytics
-torch==2.6.0+cu124
+torch
+torchvision
 psutil
 numpy
 supervision<0.27  # 0.27+ sv.ByteTrack'i kaldirdi (trackers paketine tasindi)
@@ -17,4 +20,5 @@ pyserial
 SpeechRecognition
 PyAudio
 faster-whisper
-yt-dlpPillow
+yt-dlp
+Pillow
