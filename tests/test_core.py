@@ -328,6 +328,103 @@ class TargetMenuKeyTests(unittest.TestCase):
             tk_policy.tk_enabled, tk_policy.is_active, tk_policy.submit = orig
 
 
+class ModelMenuTests(unittest.TestCase):
+    """[M] model menusu: Tk'siz mantik + tus 'global' tuzagi + HUD bandi."""
+
+    class FakeMgr:
+        prompts = []
+        def __init__(self): self.calls, self.exc = [], None
+        def request(self, mid, prompts=None):
+            if self.exc: raise self.exc
+            self.calls.append((mid, prompts))
+            import models
+            return models.get(mid)
+        def state(self): return {"id": "yolo26x", "label": "YOLO26 XLarge", "loading": None, "error": "", "note": "", "prompts": []}
+
+    def test_rows_mark_current_and_cover_catalog(self):
+        import model_menu, models
+        rs = model_menu.rows("yolo26n")
+        self.assertEqual([i for i, _ in rs], [m.id for m in models.CATALOG])
+        self.assertTrue(dict(rs)["yolo26n"].startswith(" ●"))
+
+    def test_describe_has_description_bars_and_yoloe_hint(self):
+        import model_menu, models
+        t = model_menu.describe(models.get("yolo26n"))
+        self.assertIn(models.get("yolo26n").description, t)
+        self.assertIn("█████", t)  # hiz 5/5
+        self.assertIn("virgülle", model_menu.describe(models.get("yoloe-26s")))
+        self.assertNotIn("virgülle", t)
+
+    def test_choose_passes_to_manager_and_reports_errors(self):
+        import model_menu
+        from model_manager import ModelBusy
+        m = self.FakeMgr()
+        ok, _ = model_menu.choose(m, "yolo26n")
+        self.assertTrue(ok); self.assertEqual(m.calls[0][0], "yolo26n")
+        self.assertFalse(model_menu.choose(m, "yoloe-26s", " , ")[0])   # bos prompt reddedilir
+        self.assertEqual(len(m.calls), 1)
+        self.assertTrue(model_menu.choose(m, "yoloe-26s", "boat, ship")[0])
+        self.assertEqual(m.calls[1][1], ["boat", " ship"])              # temizleme manager'da
+        m.exc = ModelBusy("Baska bir model yukleniyor: x")
+        self.assertFalse(model_menu.choose(m, "yolo26n")[0])
+        m.exc = ValueError("Bilinmeyen model: z")
+        self.assertEqual(model_menu.choose(m, "z"), (False, "Bilinmeyen model: z"))
+
+    def test_banner_loading_then_success_then_expires(self):
+        import model_menu
+        b = model_menu.ModelBanner()
+        idle = {"id": "yolo26x", "label": "YOLO26 XLarge", "loading": None, "error": ""}
+        self.assertIsNone(b.update(idle, 0))
+        txt, kind = b.update(dict(idle, loading="yolo26n"), 1)
+        self.assertEqual(kind, "warning"); self.assertIn("YOLO26 Nano", txt)
+        done = dict(idle, id="yolo26n", label="YOLO26 Nano")
+        self.assertEqual(b.update(done, 2), ("Model: YOLO26 Nano ✓", "success"))
+        self.assertIsNotNone(b.update(done, 5))
+        self.assertIsNone(b.update(done, 2 + model_menu.BANNER_OK_SEC + 0.1))
+
+    def test_banner_error(self):
+        import model_menu
+        b = model_menu.ModelBanner()
+        b.update({"id": "a", "loading": "rfdetr-nano", "error": ""}, 0)
+        txt, kind = b.update({"id": "a", "loading": None, "error": "indirilemedi"}, 1)
+        self.assertEqual(kind, "danger"); self.assertIn("indirilemedi", txt)
+
+    @unittest.skipUnless(importlib.util.find_spec("tkinter") is not None, "tkinter yok")
+    def test_open_model_menu_does_not_crash_and_blocks_second_open(self):
+        import model_menu, tk_policy
+        orig = (tk_policy.tk_enabled, tk_policy.is_active, tk_policy.submit)
+        tk_policy.tk_enabled = lambda: True
+        tk_policy.is_active = lambda: False
+        submitted = []
+        tk_policy.submit = lambda fn: submitted.append(fn) or True
+        try:
+            model_menu._menu_open = False
+            self.assertTrue(model_menu.open_model_menu(self.FakeMgr()))
+            self.assertFalse(model_menu.open_model_menu(self.FakeMgr()))
+            self.assertEqual(len(submitted), 1)
+            self.assertFalse(model_menu.open_model_menu(None))
+        finally:
+            model_menu._menu_open = False
+            tk_policy.tk_enabled, tk_policy.is_active, tk_policy.submit = orig
+
+    @unittest.skipUnless(HAS_HUD, "Pillow yok")
+    def test_hud_draws_model_banner_chip(self):
+        import numpy as np
+        from omni_ui import TacticalUI
+        from config import SystemState
+        ui = TacticalUI()
+        frame = np.zeros((720, 1280, 3), np.uint8)
+        old = SystemState.MODEL_BANNER
+        try:
+            SystemState.MODEL_BANNER = None
+            a = ui.draw_dashboard(frame, 30)
+            SystemState.MODEL_BANNER = ("Model yükleniyor: YOLO26 Nano…", "warning")
+            b = ui.draw_dashboard(frame, 30)
+        finally:
+            SystemState.MODEL_BANNER = old
+        self.assertGreater(int(np.abs(a.astype(int) - b.astype(int)).sum()), 0)
+
+
 class PipelineTests(unittest.TestCase):
     """Cikarim thread'i: ana dongu beklemez, en yeni kare alinir, PROCESS_INTERVAL korunur."""
 

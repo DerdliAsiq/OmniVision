@@ -175,6 +175,9 @@ class TacticalUI:
             lines.append(("CANLI", P["success"]))
         if SystemState.DEBUG_MODE:
             lines.append(("HATA AYIKLAMA AÇIK", P["muted"]))
+        mb = getattr(SystemState, "MODEL_BANNER", None)
+        if mb:
+            lines.append((mb[0], P.get(mb[1], P["muted"])))
 
         banners = []
         if alarm_active:

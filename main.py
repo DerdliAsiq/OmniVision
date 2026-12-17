@@ -18,6 +18,7 @@ from omni_lidar import OmniLidar
 from config import SystemState
 from target_menu import open_target_menu
 from media_menu import open_media_menu
+from model_menu import open_model_menu, ModelBanner
 import tactical_web_dashboard
 import tk_policy
 
@@ -145,6 +146,7 @@ def main():
     last_ui_time = 0.0
     # Cikarim ayri thread'de: goruntu/HUD cikarimi beklemez. OMNIVISION_SYNC=1 eski senkron davranisi geri getirir.
     pipeline = None if os.getenv("OMNIVISION_SYNC", "0") == "1" else InferencePipeline(detector)
+    model_banner = ModelBanner()
     prof = StageProfiler(os.getenv("OMNIVISION_PROFILE", "0") == "1")
     # Alarm olay klibi (ffmpeg) + Telegram bildirimi. Ikisi de yoksa/ayarsizsa sessizce devre disi kalir.
     recorder = ClipRecorder(SystemState.CLIP_PRE_SEC, SystemState.CLIP_POST_SEC, SystemState.CLIP_FPS, SystemState.CLIP_WIDTH)
@@ -356,6 +358,12 @@ def main():
                     open_target_menu()
                 except Exception as e:
                     print(f"[X] Hedef menus acilamadi: {e}")
+            elif key == ord('m') or key == ord('M'):
+                # [M] Model menusu (Tk servis thread'ine kuyruklanir; yukleme arka planda).
+                try:
+                    open_model_menu(model_manager)
+                except Exception as e:
+                    print(f"[X] Model menusu acilamadi: {e}")
             elif key == ord('c') or key == ord('C'):
                 # [C] Goruntu kaynagi menusu: kamera / Video_Analiz / RTSP / YouTube.
                 try:
@@ -392,6 +400,8 @@ def main():
                 engine.wait_for_frame(last_fid, 0.02)
             else:
                 time.sleep(0.005)
+            if model_manager is not None:
+                SystemState.MODEL_BANNER = model_banner.update(model_manager.state())
             prof.lap("bekle")
             line = prof.frame(1 if new_frame else 0)
             if line:

@@ -63,6 +63,7 @@ class SystemState:
     TRACK_SESSION = int(time.time() * 1000)
     
     MODEL_CLASSES = {}
+    MODEL_BANNER = None   # HUD: (metin, renk_anahtari) ya da None; main.py model_menu.ModelBanner ile yazar
     ALARM_MODE = False
     TRACKING_ACTIVE = True
     SHOW_DASHBOARD = True
