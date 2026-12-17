@@ -52,31 +52,37 @@ class OmniDetector:
         
         # [VRAM OPTİMİZASYONU] RTX 2050 4GB VRAM Darboğazı Çözümü
         # ultralytics>=8.4: FP16 icin 'half=True' yerine 'quantize=16' gecilir.
+        # infer_kw: her model cagrisina eklenen FP16 argumani (CPU'da bos).
         if torch and torch.cuda.is_available():
             self.device = 0
-            self.quantize = 16 # FP16 Kesinlikle Açık (Bellek Tüketimi Yarıya İner)
+            self.infer_kw = {"quantize": 16}  # FP16 (Bellek Tüketimi Yarıya İner)
             logger.info(f"[*] GPU Aktif. VRAM Tüketimi FP16 (Yarı Hassasiyet) ile optimize edildi.")
         else:
             self.device = "cpu"
-            self.quantize = None
+            self.infer_kw = {}
             logger.warning("[!] CUDA GPU bulunamadı. Sistem CPU (Ryzen) Modunda.")
 
         logger.info(f"[*] Predator Çekirdeği Isıtılıyor (Motor: {self.device})...")
         try:
-            dummy_frame = np.zeros((SystemState.AI_RESOLUTION, SystemState.AI_RESOLUTION, 3), dtype=np.uint8)
-            self.model(dummy_frame, imgsz=SystemState.AI_RESOLUTION, device=self.device, quantize=self.quantize, verbose=False)
+            try:
+                self._warmup(SystemState.AI_RESOLUTION)
+            except Exception as e:
+                # 'quantize' kurulu ultralytics surumunda gecerli arguman degilse 'half=True'ya don
+                # (aksi halde asagidaki catch-all sessizce CPU/480p'ye dusururdu).
+                if self.infer_kw.get("quantize") and "valid YOLO argument" in str(e):
+                    logger.warning("[!] 'quantize' bu ultralytics surumunde yok, half=True kullaniliyor.")
+                    self.infer_kw = {"half": True}
+                    self._warmup(SystemState.AI_RESOLUTION)
+                else:
+                    raise
         except Exception as e:
             # RTX 2050 4GB + XL model OOM olabilir: cozunurlugu dusurup CPU'ya dus.
             logger.warning(f"Warmup basarisiz ({e}), 480p/CPU fallback deneniyor...")
             try:
                 SystemState.AI_RESOLUTION = 480
                 self.device = "cpu"
-                self.quantize = None
-                dummy_frame = np.zeros((480, 480, 3), dtype=np.uint8)
-                if self.quantize is None:
-                    self.model(dummy_frame, imgsz=480, device=self.device, verbose=False)
-                else:
-                    self.model(dummy_frame, imgsz=480, device=self.device, quantize=self.quantize, verbose=False)
+                self.infer_kw = {}
+                self._warmup(480)
             except Exception as e2:
                 raise RuntimeError(f"Model warmup basarisiz: {e2}") from e2
 
@@ -85,18 +91,27 @@ class OmniDetector:
         self.label_annotator = sv.LabelAnnotator(text_thickness=2, text_scale=0.5)
         self.trace_annotator = sv.TraceAnnotator(thickness=2, trace_length=30, position=sv.Position.BOTTOM_CENTER)
 
-        self.zone_instances = []
-        self.zone_annotators = []
-        self.zone_masks = []
+        self.track_seen = {}
+        self._build_zones(1280, 720)
+
+    def _warmup(self, size):
+        dummy_frame = np.zeros((size, size, 3), dtype=np.uint8)
+        self.model(dummy_frame, imgsz=size, device=self.device, verbose=False, **self.infer_kw)
+
+    def _build_zones(self, w, h):
+        """Poligonlar 1280x720 referans cerceveye gore tanimli; gercek kare boyutuna olceklenir."""
+        scale = np.array([w / 1280.0, h / 720.0], dtype=np.float32)
+        instances, annotators, masks = [], [], []
         for z in SystemState.POLYGON_ZONES:
-            polygon = np.array(z["polygon"], dtype=np.int32)
+            polygon = (np.array(z["polygon"], dtype=np.float32) * scale).astype(np.int32)
             zone = sv.PolygonZone(polygon=polygon)
             b, g, r = z["color"]
             color = sv.Color(r, g, b)
-            annotator = sv.PolygonZoneAnnotator(zone=zone, color=color, thickness=2)
-            self.zone_instances.append(zone)
-            self.zone_annotators.append(annotator)
-            self.zone_masks.append(None)
+            annotators.append(sv.PolygonZoneAnnotator(zone=zone, color=color, thickness=2))
+            instances.append(zone)
+            masks.append(None)
+        self.zone_instances, self.zone_annotators, self.zone_masks = instances, annotators, masks
+        self.zone_dims = (w, h)
 
     def _draw_cached(self, frame):
         if self.last_detections is None:
@@ -139,6 +154,9 @@ class OmniDetector:
     def reset_history(self):
         """Kaynak degisiminde eski takip ID'lerini tasiyma."""
         self.track_history = {}
+        self.track_seen = {}
+        # Takip ID'leri 1'den baslar: DB'de farkli oturumlar karismasin diye oturum no yenile.
+        SystemState.TRACK_SESSION = int(time.time() * 1000)
         self.last_detections = None
         self.last_labels = []
         self.last_anomaly_boxes = []
@@ -164,10 +182,10 @@ class OmniDetector:
             return self._draw_cached(frame), []
 
         try:
-            if self.quantize is None:
-                results = self.model(frame, imgsz=SystemState.AI_RESOLUTION, device=self.device, conf=0.45, verbose=False)[0]
-            else:
-                results = self.model(frame, imgsz=SystemState.AI_RESOLUTION, device=self.device, quantize=self.quantize, conf=0.45, verbose=False)[0]
+            fh, fw = frame.shape[:2]
+            if (fw, fh) != self.zone_dims:
+                self._build_zones(fw, fh)
+            results = self.model(frame, imgsz=SystemState.AI_RESOLUTION, device=self.device, conf=0.45, verbose=False, **self.infer_kw)[0]
             detections = sv.Detections.from_ultralytics(results)
             detections = self.tracker.update_with_detections(detections)
 
@@ -192,10 +210,12 @@ class OmniDetector:
                     tracker_id = int(detections.tracker_id[i])
                     current_ids.append(tracker_id)
                     
+                    now_m = time.monotonic()
+                    self.track_seen[tracker_id] = now_m
                     if tracker_id not in self.track_history:
-                        self.track_history[tracker_id] = time.monotonic()
-                    
-                    elapsed_time = time.monotonic() - self.track_history[tracker_id]
+                        self.track_history[tracker_id] = now_m
+
+                    elapsed_time = now_m - self.track_history[tracker_id]
                     class_name = results.names[detections.class_id[i]].upper()
                     confidence = float(detections.confidence[i])
                     box = detections.xyxy[i]
@@ -238,9 +258,13 @@ class OmniDetector:
                         'bbox': box.tolist()
                     })
 
-            ids_to_remove = [t_id for t_id in self.track_history if t_id not in current_ids]
+            # Kisa kayiplarda (oklüzyon, atlanan kare) gezinme sayaci sifirlanmasin: 5 sn tolerans.
+            now_m = time.monotonic()
+            ids_to_remove = [t_id for t_id in self.track_history
+                             if t_id not in current_ids and now_m - self.track_seen.get(t_id, 0.0) > 5.0]
             for t_id in ids_to_remove:
                 del self.track_history[t_id]
+                self.track_seen.pop(t_id, None)
 
             self.last_detections = detections
 

@@ -299,6 +299,8 @@ class OmniEngine:
         self._open_source(source)
 
         self.ret, self.frame = False, None
+        # Her yeni kare icin artar: ana dongu ayni kareyi iki kez islemesin.
+        self.frame_id = 0
         self.is_running = False
         self.thread = threading.Thread(target=self._update, daemon=True)
         self.frame_read_time = 0.0
@@ -899,6 +901,8 @@ class OmniEngine:
 
             # --- PAUSE ---
             if paused:
+                # Duraklatma "kare yok" sayilmasin: devam edince stale watchdog yeniden baglanmasin.
+                self._last_success = time.monotonic()
                 seekable = self._seekable_locked(stype)
                 if seekable:
                     # Dosya: okuma, son frame ekranda kalir.
@@ -973,6 +977,15 @@ class OmniEngine:
                     logger.warning(f"[!] Frame Drop Tespit Edildi (Kayip: {error_count}/10) [{stype}]")
 
                 if error_count > 10:
+                    # Kamera koptuysa (USB cikti vb.) cikma: backoff ile async yeniden bagla.
+                    # Limit asilirsa asagidaki cikis calisir.
+                    if stype == "camera" and self._reconnects < 20:
+                        if not self._connecting:
+                            time.sleep(min(1.0 + 0.5 * self._reconnects, 5.0))
+                            self._on_stream_unhealthy("Kamera baglantisi koptu")
+                        error_count = 0
+                        time.sleep(0.2)
+                        continue
                     # Video dosyasi gercekten bittiyse ve loop kapaliysa cik.
                     if stype == "video":
                         logger.error("[X] Video dosyasi bitti ve loop kapali.")
@@ -1003,6 +1016,7 @@ class OmniEngine:
                 except Exception:
                     pass
             self.frame = frame
+            self.frame_id += 1
             # Seekable kaynakta PTS saati: monotonik, suruklenmesiz pacing.
             if stype == "video" or (stype in ("youtube-vod", "youtube") and getattr(self, "_yt_local", None)):
                 try:

@@ -325,11 +325,11 @@ async def get_summary(credentials: HTTPBasicCredentials = Depends(verify_credent
     try:
         conn = sqlite3.connect(DB_NAME, timeout=10)
         cursor = conn.cursor()
-        cursor.execute("SELECT COUNT(DISTINCT object_id) FROM threat_logs WHERE timestamp >= date('now', '-1 day')")
+        cursor.execute("SELECT COUNT(DISTINCT object_id || '-' || COALESCE(session, 0)) FROM threat_logs WHERE timestamp >= datetime('now', 'localtime', '-1 day')")
         total = cursor.fetchone()[0] or 0
-        cursor.execute("SELECT COUNT(DISTINCT object_id) FROM threat_logs WHERE event_type='ANOMALY' AND timestamp >= date('now', '-1 day')")
+        cursor.execute("SELECT COUNT(DISTINCT object_id || '-' || COALESCE(session, 0)) FROM threat_logs WHERE event_type='ANOMALY' AND timestamp >= datetime('now', 'localtime', '-1 day')")
         anomalies = cursor.fetchone()[0] or 0
-        cursor.execute("SELECT COUNT(DISTINCT object_id) FROM threat_logs WHERE event_type='ALARM' AND timestamp >= date('now', '-1 day')")
+        cursor.execute("SELECT COUNT(DISTINCT object_id || '-' || COALESCE(session, 0)) FROM threat_logs WHERE event_type='ALARM' AND timestamp >= datetime('now', 'localtime', '-1 day')")
         alarms = cursor.fetchone()[0] or 0
         conn.close()
         return {"total": total, "anomalies": anomalies, "alarms": alarms}

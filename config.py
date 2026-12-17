@@ -1,5 +1,6 @@
 import os
 import sys
+import time
 from pathlib import Path
 from dotenv import load_dotenv
 
@@ -50,6 +51,11 @@ class SystemState:
     
     LOG_RETENTION_DAYS = 1
     LOG_COOLDOWN = 3.0  # [YAMA] Veritabanı darboğazını ve çökmeyi engelleyen bekleme süresi
+    # Ayni nesne icin ALARM kanit JPG'si en sik bu aralikta (sn) kaydedilir (disk sismesini onler).
+    ALARM_SNAPSHOT_INTERVAL = 30.0
+    # Takip oturumu: ByteTrack ID'leri kaynak degisince/yeniden baslayinca 1'den baslar.
+    # DB'de (object_id, session) cifti nesneyi tekillestirir (detector.reset_history yeniler).
+    TRACK_SESSION = int(time.time() * 1000)
     
     MODEL_CLASSES = {}
     ALARM_MODE = False

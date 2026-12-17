@@ -118,6 +118,10 @@ def main():
     LOG_STATE_MAX = 500
     frame_times = []
     last_final = None
+    # Ayni kareyi iki kez tespite sokma (duraklatma / kameradan hizli dongu): son sonucu yeniden kullan.
+    last_fid = None
+    last_processed = None
+    last_inference_ms = 0.0
     
     try:
         while True:
@@ -171,9 +175,14 @@ def main():
                         cv2.waitKey(1)
                 continue
                 
-            t0 = time.perf_counter()
-            processed_frame, threats = detector.process(frame)
-            inference_ms = (time.perf_counter() - t0) * 1000
+            fid = getattr(engine, "frame_id", None)
+            if fid is not None and fid == last_fid and last_processed is not None:
+                processed_frame, threats, inference_ms = last_processed, [], last_inference_ms
+            else:
+                t0 = time.perf_counter()
+                processed_frame, threats = detector.process(frame)
+                inference_ms = (time.perf_counter() - t0) * 1000
+                last_fid, last_processed, last_inference_ms = fid, processed_frame, inference_ms
             
             new_time = time.time()
             fps = 1 / (new_time - prev_time) if (new_time - prev_time) > 0 else 0
@@ -198,19 +207,23 @@ def main():
                 obj_id = t['id']
                 e_type = t['event_type']
                 should_log = False
+                prev = last_log_state.get(obj_id)
                 
-                if obj_id not in last_log_state:
+                if prev is None:
                     should_log = True
                 else:
-                    time_passed = curr_time - last_log_state[obj_id]['time']
-                    type_changed = e_type != last_log_state[obj_id]['type']
+                    time_passed = curr_time - prev['time']
+                    type_changed = e_type != prev['type']
                     
-                    if type_changed or time_passed >= SystemState.LOG_COOLDOWN:
+                    # STANDARD tekrar tekrar yazilmaz (log sismesi): yalniz ilk gorulme ve tur degisimi.
+                    if type_changed or (time_passed >= SystemState.LOG_COOLDOWN and e_type != "STANDARD"):
                         should_log = True
+                prev_snap = prev.get("snap") if prev else None
+                snap_due = prev_snap is None or (curr_time - prev_snap) >= SystemState.ALARM_SNAPSHOT_INTERVAL
                         
                 if should_log:
                     img_path = ""
-                    if e_type == "ALARM":
+                    if e_type == "ALARM" and snap_due:
                         timestamp_str = time.strftime("%Y%m%d_%H%M%S")
                         img_filename = f"ALARM_obj{obj_id}_{timestamp_str}.jpg"
                         img_path = os.path.join(SystemState.EVIDENCE_DIR, img_filename)
@@ -218,23 +231,24 @@ def main():
                         accepted = db.log_threat(
                             object_id=obj_id, label=t['label'], event_type=e_type,
                             duration_sec=t['duration_sec'], confidence=t['confidence'],
-                            bbox=t['bbox'], image_path=img_path
+                            bbox=t['bbox'], image_path=img_path, session=SystemState.TRACK_SESSION
                         )
                         if accepted:
+                            prev_snap = curr_time
                             try:
                                 threading.Thread(target=save_evidence_async, args=(img_path, final_frame.copy()), daemon=True).start()
                             except Exception:
                                 pass
                         else:
                             img_path = ""
-                        last_log_state[obj_id] = {"time": curr_time, "type": e_type}
+                        last_log_state[obj_id] = {"time": curr_time, "type": e_type, "snap": prev_snap}
                     else:
                         db.log_threat(
                             object_id=obj_id, label=t['label'], event_type=e_type,
                             duration_sec=t['duration_sec'], confidence=t['confidence'],
-                            bbox=t['bbox'], image_path=img_path
+                            bbox=t['bbox'], image_path=img_path, session=SystemState.TRACK_SESSION
                         )
-                        last_log_state[obj_id] = {"time": curr_time, "type": e_type}
+                        last_log_state[obj_id] = {"time": curr_time, "type": e_type, "snap": prev_snap}
 
             tactical_web_dashboard.update_video_frame(final_frame)
             if not headless:

@@ -68,13 +68,15 @@ class OmniDatabase:
                     confidence REAL NOT NULL,
                     x_center INTEGER,
                     y_center INTEGER,
-                    image_path TEXT
+                    image_path TEXT,
+                    session INTEGER
                 )
             ''')
-            try:
-                cursor.execute("ALTER TABLE threat_logs ADD COLUMN image_path TEXT")
-            except sqlite3.OperationalError:
-                pass 
+            for col, typ in (("image_path", "TEXT"), ("session", "INTEGER")):
+                try:
+                    cursor.execute(f"ALTER TABLE threat_logs ADD COLUMN {col} {typ}")
+                except sqlite3.OperationalError:
+                    pass
                 
             conn.commit()
             conn.close()
@@ -109,7 +111,7 @@ class OmniDatabase:
         except Exception as e:
             logger.error(f"[X] Otonom imha hatası: {e}")
 
-    def log_threat(self, object_id, label, event_type, duration_sec, confidence, bbox, image_path=""):
+    def log_threat(self, object_id, label, event_type, duration_sec, confidence, bbox, image_path="", session=None):
         try:
             x_center = int((float(bbox[0]) + float(bbox[2])) / 2)
             y_center = int((float(bbox[1]) + float(bbox[3])) / 2)
@@ -118,7 +120,7 @@ class OmniDatabase:
             return False
         timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         
-        payload = (timestamp, object_id, label, event_type, duration_sec, float(confidence), x_center, y_center, image_path)
+        payload = (timestamp, object_id, label, event_type, duration_sec, float(confidence), x_center, y_center, image_path, session)
         try:
             # Queue doluysa eski veriyi zorlama, yenisini fırlat geç (Performans önceliği)
             self.log_queue.put_nowait(payload)
@@ -141,8 +143,8 @@ class OmniDatabase:
             try:
                 data = self.log_queue.get(timeout=1)
                 cursor.execute('''
-                    INSERT INTO threat_logs (timestamp, object_id, label, event_type, duration_sec, confidence, x_center, y_center, image_path)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    INSERT INTO threat_logs (timestamp, object_id, label, event_type, duration_sec, confidence, x_center, y_center, image_path, session)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ''', data)
                 conn.commit()
                 self.log_queue.task_done()
