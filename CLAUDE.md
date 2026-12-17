@@ -9,7 +9,8 @@ OmniVision: a single-process Python surveillance/C2 app. YOLO detection + ByteTr
 ## Commands
 
 ```bash
-pip install -r requirements.txt        # HQ / CUDA  (Pi: requirements-pi.txt)
+python start.py                        # one-shot setup + launch (venv, GPU-matched torch, model, .env, checks); --check / --dry-run to preview
+pip install -r requirements.txt        # manual: install CUDA torch first (see header of requirements.txt); Pi: requirements-pi.txt
 python download_model.py [model_name]  # pre-fetch <MODEL_NAME>.pt into CWD
 python main.py                         # OpenCV window + web server on 127.0.0.1:8000
 HEADLESS=1 python main.py              # web only, no window, no keyboard hotkeys

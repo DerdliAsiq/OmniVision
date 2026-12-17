@@ -136,6 +136,51 @@ class DashboardTests(unittest.TestCase):
             dash.set_engine_ref(None, None)
 
 
+class StartScriptTests(unittest.TestCase):
+    """start.py'nin saf mantigi (kurulum yapmadan)."""
+
+    def setUp(self):
+        import start
+        self.s = start
+
+    def test_torch_index_by_driver(self):
+        gpu = lambda d: {"name": "RTX 4060", "driver": d}
+        pick = self.s.pick_torch_index
+        self.assertEqual(pick("Windows", "AMD64", gpu("572.16"))[0], "cu128")
+        self.assertEqual(pick("Linux", "x86_64", gpu("570.1"))[0], "cu128")
+        self.assertEqual(pick("Linux", "x86_64", gpu("565.77"))[0], "cu126")
+        self.assertEqual(pick("Windows", "AMD64", gpu("535.0"))[0], "cpu")   # eski surucu
+        self.assertEqual(pick("Windows", "AMD64", None)[0], "cpu")           # NVIDIA yok
+        self.assertIsNone(pick("Linux", "aarch64", None)[0])                 # Pi: PyPI varsayilani
+        self.assertIsNone(pick("Darwin", "arm64", None)[0])
+        self.assertEqual(pick("Windows", "AMD64", gpu("572"), force="cu126")[0], "cu126")
+
+    def test_requirements_parsing_skips_torch_and_pyaudio(self):
+        text = "# yorum\n--extra-index-url http://x\ntorch\ntorchvision\nPyAudio\nopencv-python\n" \
+               "supervision<0.27  # aciklama\n\nPillow\n"
+        self.assertEqual(self.s.parse_requirements(text), ["opencv-python", "supervision<0.27", "Pillow"])
+
+    def test_real_requirements_file_parses(self):
+        with open(os.path.join(ROOT, "requirements.txt"), encoding="utf-8") as fh:
+            reqs = self.s.parse_requirements(fh.read())
+        names = {self.s.req_name(r) for r in reqs}
+        self.assertTrue({"ultralytics", "supervision", "pillow", "yt-dlp"} <= names)
+        self.assertNotIn("torch", names)
+        self.assertTrue(all("pillow" not in n or n == "pillow" for n in names))  # 'yt-dlpPillow' gibi birlesik satir yok
+
+    def test_env_text_gets_strong_password(self):
+        with open(os.path.join(ROOT, ".env.example"), encoding="utf-8") as fh:
+            example = fh.read()
+        out = self.s.build_env_text(example, "S3cretPass_xyz")
+        self.assertEqual(self.s.env_value(out, "C2_PASSWORD"), "S3cretPass_xyz")
+        self.assertEqual(self.s.env_value(out, "C2_ALLOW_LAN"), "0")   # LAN kapali kalir
+        self.assertNotIn("buraya-guclu", out)
+
+    def test_driver_major(self):
+        self.assertEqual(self.s.driver_major("572.16"), 572)
+        self.assertEqual(self.s.driver_major(""), 0)
+
+
 class ThemeSyncTests(unittest.TestCase):
     def test_css_matches_python_palette(self):
         import re

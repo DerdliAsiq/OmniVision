@@ -49,3 +49,5 @@ token.txt
 *.png
 # Web arayuzu kaynak bagimliliklari (derlenmis cikti static/ repoda)
 web/node_modules/
+start.log
+.start_state.json

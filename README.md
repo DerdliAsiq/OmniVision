@@ -36,6 +36,14 @@ Horizon/skyline ROI for USV pitch/roll compensation is on the roadmap and not im
 
 ## Quickstart
 
+One command (creates the venv, installs the right torch for your GPU, downloads the model, creates `.env` with a random password, runs checks, starts the app):
+
+```shell
+python start.py        # Windows: py start.py
+```
+
+Useful flags: `--check` (inspect only), `--dry-run` (print what it would run), `--headless`, `--no-run`, `--cpu`, `--cuda cu126|cu128`, `--skip-tests`, `--reinstall`. Details go to `start.log`. Manual steps below.
+
 ```shell
 # OS deps (Arch/Garuda example)
 sudo pacman -S tk mpg123
