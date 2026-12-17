@@ -9,7 +9,10 @@ from datetime import datetime
 
 # YENİ NESİL SES MOTORU (Windows Uyumlu)
 os.environ['PYGAME_HIDE_SUPPORT_PROMPT'] = "hide"
-import pygame 
+try:
+    import pygame
+except ImportError:
+    pygame = None
 
 try:
     from config import SystemState
@@ -216,7 +219,7 @@ class TacticalUI:
             dist = SystemState.LIDAR_DISTANCE
             if dist is not None:
                 dist_color = self.CLR_NEON_G if dist > 100 else (0, 255, 255) if dist > 50 else self.CLR_NEON_R
-                cv2.putText(canvas, f"LiDAR: {dist}cm", (x_off + 5, 400), self.font, 0.5, dist_color, 1, cv2.LINE_AA)
+                cv2.putText(canvas, f"LiDAR: {dist}cm" + (" [SIM]" if getattr(SystemState, "LIDAR_SIMULATED", False) else ""), (x_off + 5, 400), self.font, 0.5, dist_color, 1, cv2.LINE_AA)
                 bar_len = min(int(dist / 200 * 240), 240)
                 cv2.rectangle(canvas, (x_off + 5, 407), (x_off + 5 + 240, 415), (40, 40, 40), -1)
                 cv2.rectangle(canvas, (x_off + 5, 407), (x_off + 5 + bar_len, 415), dist_color, -1)
@@ -253,7 +256,7 @@ class TacticalUI:
                 f"READ: {read_ms:.0f}ms",
                 f"THR: {len(SystemState.ACTIVE_TARGET_IDS)}",
                 f"ZONE: {len(SystemState.ZONE_VIOLATIONS)}",
-                f"LIDAR: {SystemState.LIDAR_DISTANCE or '-'}cm",
+                f"LIDAR: {SystemState.LIDAR_DISTANCE or '-'}cm" + (" [SIM]" if getattr(SystemState, "LIDAR_SIMULATED", False) else ""),
                 f"DROP: {drop_cnt}",
                 f"VRAM: N/A",
             ]

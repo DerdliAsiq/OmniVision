@@ -83,6 +83,8 @@ class SystemState:
     # LiDAR/Sonar Mesafe Sensörü
     LIDAR_ACTIVE = False
     LIDAR_DISTANCE = None
+    # True: seri port yok, mesafe SIMULASYON (HUD'da SIM etiketi gosterilir).
+    LIDAR_SIMULATED = False
     LIDAR_PORT = os.getenv("LIDAR_PORT", "auto")
     LIDAR_BAUD = int(os.getenv("LIDAR_BAUD", "115200") or 115200)
 

@@ -1,5 +1,7 @@
 # 👁️ OMNIVISION: TACTICAL INTELLIGENCE PLATFORM (MASTER CONTEXT)
 
+> NOT: Bu dosya tarihsel baglamdir ve kismen eskidir (YOLOv8x, horizon_engine, hotkey listesi). Guncel kaynak: `CLAUDE.md` ve `README.md`.
+
 ## 📌 PROJE KİMLİĞİ
 * **Proje Adı:** OmniVision (Eski adıyla Aelsa-OmniVision, kurumsal ibarelerden tamamen temizlenmiş açık kaynak versiyonu).
 * **Geliştirici / Mimar:** DerdliAsiq (GitHub üzerinden açık kaynak olarak yayınlanıyor).

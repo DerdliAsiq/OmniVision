@@ -852,41 +852,6 @@ class OmniEngine:
             except Exception:
                 pass
 
-    def _reopen_current(self):
-        """Watchdog reconnect: ayni kaynagi kisa backoff ile yeniden ac."""
-        src = self.source
-        delay = min(1.0 + 0.5 * self._reconnects, 5.0)
-        time.sleep(delay)
-        try:
-            self._open_source(src)
-            self._reconnects += 1
-            self._last_success = time.monotonic()
-            logger.info(f"[*] Kaynak yeniden baglandi (deneme {self._reconnects}): {src}")
-            return True
-        except Exception as e:
-            self._reconnects += 1
-            logger.warning(f"[!] Reconnect basarisiz ({self._reconnects}): {e}")
-            return False
-
-    def _refresh_youtube_live(self):
-        """Expire olan googlevideo URL'ini taze resolve ile yenile."""
-        try:
-            fresh = resolve_youtube_url(str(self.source))
-            with self.lock:
-                old = self.cap
-                self.cap = self._open_stream(fresh)
-                self._stream_opened_at = time.monotonic()
-            if old is not None:
-                try:
-                    old.release()
-                except Exception:
-                    pass
-            logger.info("[*] YouTube-LIVE URL tazelendi.")
-            return True
-        except Exception as e:
-            logger.warning(f"[!] YouTube-LIVE tazeleme basarisiz: {e}")
-            return False
-
     def _update(self):
         error_count = 0
         LIVE_TYPES = ("rtsp", "youtube-live", "youtube-vod", "stream", "youtube")

@@ -1,3 +1,4 @@
+import csv
 import sqlite3
 import cv2
 import threading
@@ -65,7 +66,10 @@ async def evidence_file(name: str, credentials: HTTPBasicCredentials = Depends(v
     return FileResponse(p)
 
 latest_frame = None
+latest_seq = 0          # her yeni kareyle artar: MJPEG yalniz yeni karede encode eder
 frame_lock = threading.Lock()
+_enc_cache = {"seq": -1, "bytes": None}   # tum istemciler ayni JPEG'i paylasir
+_enc_lock = threading.Lock()
 
 # C2 uzerinden kaynak degisimi icin engine/detector referansi (main.py set eder).
 _engine_ref = None
@@ -77,7 +81,7 @@ def set_engine_ref(engine=None, detector=None):
     _detector_ref = detector
 
 def update_video_frame(frame):
-    global latest_frame
+    global latest_frame, latest_seq
     try:
         # Web yayını 480p Downscale (Ağ bant genişliği optimizasyonu)
         h, w = frame.shape[:2]
@@ -86,36 +90,38 @@ def update_video_frame(frame):
         small_frame = cv2.resize(frame, (new_w, 480))
         with frame_lock:
             latest_frame = small_frame
+            latest_seq += 1
     except Exception as e:
         logger.warning(f"Video frame güncelleme hatası: {e}")
 
+def _encoded_latest():
+    """Son kareyi (seq basina bir kez) JPEG'e cevir; istemciler ayni sonucu paylasir."""
+    with frame_lock:
+        seq, frame = latest_seq, latest_frame
+    if frame is None:
+        return None, seq
+    with _enc_lock:
+        if _enc_cache["seq"] != seq:
+            ok, buf = cv2.imencode('.jpg', frame, [cv2.IMWRITE_JPEG_QUALITY, 65])
+            if not ok:
+                return None, seq
+            _enc_cache["seq"] = seq
+            _enc_cache["bytes"] = buf.tobytes()
+        return _enc_cache["bytes"], seq
+
 async def video_generator():
-    global latest_frame
-    last_encode = 0.0
-    last_bytes = None
+    last_seq = -1
     while True:
-        if latest_frame is None:
-            await asyncio.sleep(0.1) 
-            continue
-        with frame_lock:
-            frame_to_encode = latest_frame.copy() if latest_frame is not None else None
-        if frame_to_encode is None:
+        if latest_frame is None or latest_seq == last_seq:
             await asyncio.sleep(0.03)
             continue
-        # Degismeyen kareyi tekrar encode etme: en fazla ~15fps, degisiklikte aninda.
-        now = time.monotonic()
-        ret, buffer = cv2.imencode('.jpg', frame_to_encode, [cv2.IMWRITE_JPEG_QUALITY, 65])
-        if not ret:
+        # Encode olay dongusunu bloklamasin: thread'de.
+        data, seq = await asyncio.to_thread(_encoded_latest)
+        if data is None:
             await asyncio.sleep(0.03)
             continue
-        frame_bytes = buffer.tobytes()
-        # Ayni boyutta ust uste karelerde bant genisligi kazan: 100ms'de bir gonder.
-        if last_bytes is not None and len(frame_bytes) == len(last_bytes) and (now - last_encode) < 0.1:
-            await asyncio.sleep(0.03)
-            continue
-        last_bytes = frame_bytes
-        last_encode = now
-        yield (b'--frame\r\n' b'Content-Type: image/jpeg\r\n\r\n' + frame_bytes + b'\r\n')
+        last_seq = seq
+        yield (b'--frame\r\n' b'Content-Type: image/jpeg\r\n\r\n' + data + b'\r\n')
         await asyncio.sleep(0.03)
 
 @app.get("/video_feed")
@@ -298,7 +304,7 @@ async def get_model_classes(credentials: HTTPBasicCredentials = Depends(verify_c
     return SystemState.MODEL_CLASSES
 
 @app.get("/api/logs")
-async def get_logs(q: str = "", limit: int = 100, offset: int = 0,
+def get_logs(q: str = "", limit: int = 100, offset: int = 0,
                    credentials: HTTPBasicCredentials = Depends(verify_credentials)):
     if not os.path.exists(DB_NAME): return []
     limit = max(1, min(int(limit or 100), 500))
@@ -320,7 +326,7 @@ async def get_logs(q: str = "", limit: int = 100, offset: int = 0,
         return []
 
 @app.get("/api/summary")
-async def get_summary(credentials: HTTPBasicCredentials = Depends(verify_credentials)):
+def get_summary(credentials: HTTPBasicCredentials = Depends(verify_credentials)):
     if not os.path.exists(DB_NAME): return {"total": 0, "anomalies": 0, "alarms": 0}
     try:
         conn = sqlite3.connect(DB_NAME, timeout=10)
@@ -338,24 +344,32 @@ async def get_summary(credentials: HTTPBasicCredentials = Depends(verify_credent
         return {"total": 0, "anomalies": 0, "alarms": 0}
 
 @app.get("/api/export_csv")
-async def export_csv(credentials: HTTPBasicCredentials = Depends(verify_credentials)):
+def export_csv(credentials: HTTPBasicCredentials = Depends(verify_credentials)):
     if not os.path.exists(DB_NAME): return Response(content="No data", media_type="text/plain")
-    try:
+
+    def _rows():
+        # Tum tabloyu bellege almadan satir satir akit; csv modulu tirnaklamayi yapar.
         conn = sqlite3.connect(DB_NAME, timeout=10)
-        cursor = conn.cursor()
-        cursor.execute("SELECT id, timestamp, object_id, label, event_type, duration_sec, confidence, x_center, y_center FROM threat_logs ORDER BY id DESC")
-        rows = cursor.fetchall()
-        conn.close()
-        csv_content = "ID,TARIH,NESNE_ID,SINIF,OLAY_TURU,SURE_SN,GUVEN_ORANI,X,Y\n"
-        for row in rows:
-            csv_content += f"{row[0]},{row[1]},{row[2]},{row[3]},{row[4]},{row[5]},{row[6]:.2f},{row[7]},{row[8]}\n"
-        return Response(content=csv_content, media_type="text/csv", headers={"Content-Disposition": "attachment; filename=omnivision_istihbarat_raporu.csv"})
-    except Exception as e:
-        logger.warning(f"CSV export hatası: {e}")
-        return Response(content="Error generating CSV", media_type="text/plain")
+        try:
+            buf = io.StringIO()
+            w = csv.writer(buf)
+            w.writerow(["ID", "TARIH", "NESNE_ID", "SINIF", "OLAY_TURU", "SURE_SN", "GUVEN_ORANI", "X", "Y"])
+            yield buf.getvalue()
+            cur = conn.execute("SELECT id, timestamp, object_id, label, event_type, duration_sec, confidence, x_center, y_center FROM threat_logs ORDER BY id DESC")
+            for r in cur:
+                buf.seek(0); buf.truncate(0)
+                w.writerow([r[0], r[1], r[2], r[3], r[4], r[5], f"{(r[6] or 0):.2f}", r[7], r[8]])
+                yield buf.getvalue()
+        except Exception as e:
+            logger.warning(f"CSV export hatası: {e}")
+        finally:
+            conn.close()
+
+    return StreamingResponse(_rows(), media_type="text/csv",
+                             headers={"Content-Disposition": "attachment; filename=omnivision_istihbarat_raporu.csv"})
 
 @app.delete("/api/wipe")
-async def wipe_database(credentials: HTTPBasicCredentials = Depends(verify_credentials)):
+def wipe_database(credentials: HTTPBasicCredentials = Depends(verify_credentials)):
     if os.path.exists(DB_NAME):
         conn = sqlite3.connect(DB_NAME)
         cursor = conn.cursor()
@@ -369,13 +383,8 @@ async def wipe_database(credentials: HTTPBasicCredentials = Depends(verify_crede
         if os.path.exists(SystemState.EVIDENCE_DIR):
             for f in os.listdir(SystemState.EVIDENCE_DIR):
                 # Sadece kanit JPG'leri sil, .gitkeep/README gibi dosyalara dokunma.
-                if not f.lower().endswith((".jpg", ".jpeg", ".png")):
+                if not f.startswith("ALARM_") or not f.lower().endswith((".jpg", ".jpeg", ".png")):
                     continue
-                if not (f.startswith("ALARM_") or f.startswith("_yt_")) and f.lower().endswith((".jpg", ".jpeg", ".png")):
-                    # Kanit adlandirmasi disinda dosya varsa yine silme disinda tutma:
-                    # sadece ALARM_/kanit pattern'i silinir.
-                    if not f.startswith("ALARM_"):
-                        continue
                 try:
                     os.remove(os.path.join(SystemState.EVIDENCE_DIR, f))
                 except Exception as e:

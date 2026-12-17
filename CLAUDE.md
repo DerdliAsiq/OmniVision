@@ -1,0 +1,50 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## What this is
+
+OmniVision: a single-process Python surveillance/C2 app. YOLO detection + ByteTrack tracking on a video source, an OpenCV HUD window, an async SQLite evidence log, and a FastAPI web terminal, all running inside one process. It has two hardware targets: an HQ machine with a CUDA GPU (`requirements.txt`, torch cu124) and a Raspberry Pi 5 that runs on CPU only (`requirements-pi.txt`). Code comments, log strings and `proje.md` are in Turkish; the README is in English.
+
+## Commands
+
+```bash
+pip install -r requirements.txt        # HQ / CUDA  (Pi: requirements-pi.txt)
+python download_model.py [model_name]  # pre-fetch <MODEL_NAME>.pt into CWD
+python main.py                         # OpenCV window + web server on 127.0.0.1:8000
+HEADLESS=1 python main.py              # web only, no window, no keyboard hotkeys
+python test_project.py                 # validation suite (9 checks, mostly source-text asserts), exit code 0/1
+python -m unittest discover -s tests -v  # behaviour tests; web/zone tests skip if fastapi+httpx / supervision missing
+python test_mic.py                     # microphone check for Voice C2
+```
+
+There is no linter or build step. `test_project.py` is a hand-rolled `ValidationSuite` (each `test_N` is a property returning a callable); `tests/test_core.py` holds the stdlib `unittest` behaviour tests. Run one `ValidationSuite` check like this:
+
+```bash
+python -c "from test_project import ValidationSuite as V; s=V(); s.test_3(); print(s.passed, s.failed)"
+```
+
+OS deps: `tk` (Tk menus) and `mpg123`. YouTube sources need `yt-dlp` and Node.js.
+
+## Architecture
+
+**Shared global state is `config.SystemState`**: a class with mutable class attributes, never instantiated. Hotkeys, the web `/api/command`, voice commands and the Tk menus all toggle flags on it (`ALARM_MODE`, `TRACKING_ACTIVE`, `ACTIVE_TARGET_IDS`, `POLYGON_ZONES_ACTIVE`, …). The detector, UI and engine read those flags every frame. `config.py` calls `load_dotenv()`, so it reads `.env` at import time. It is the single source for `VERSION`, `MODEL_NAME`, `DB_PATH`, `EVIDENCE_DIR`, `VIDEO_DIR`; `__init__.py`, the detector and the tests read from it. Do not hardcode these values elsewhere.
+
+**Thread layout** (all daemon threads, orchestrated by `main.py`):
+- Main thread: the frame loop. `engine.get_frame()` → `detector.process()` returns `(frame, threats)` → `ui.draw_dashboard()` → `tactical_web_dashboard.update_video_frame()` → `cv2.imshow` and hotkeys. The per-object log cooldown (`LOG_COOLDOWN`) and ALARM evidence snapshots are handled here.
+- `OmniEngine` (`omni_engine.py`): the capture thread. It classifies sources as camera / video / rtsp / stream / youtube-vod / youtube-live. Every source goes through `validate_source()` (allowed: camera index, `Video_Analiz` files, rtsp/rtmp/http(s), host-checked YouTube); unknown strings used to reach `cv2.VideoCapture`/yt-dlp. A dropped camera is reconnected with backoff (max 20 tries). `engine.frame_id` lets `main.py` skip re-detecting an unchanged frame. `request_switch()` opens the new source in a worker thread while the old frame stays on screen (`is_connecting()`), then swaps under `self.lock`. YouTube VODs are downloaded to `Video_Analiz/_yt_<id>.mp4` and then played as a looping, seekable local file; live sources are not seekable. The engine publishes playback state back into `SystemState` (`PLAY_*`, `SEEKABLE`, `CURRENT_SOURCE_LABEL`).
+- `OmniDatabase`: a bounded `queue.Queue(1000)` and one writer thread, SQLite in WAL mode, hourly purge (`LOG_RETENTION_DAYS`). `log_threat()` returns whether the queue accepted the row. `main.py` writes the ALARM JPG **only if accepted**, so that no orphan evidence files are left behind; keep that ordering. Rows carry `session` (`SystemState.TRACK_SESSION`, renewed by `detector.reset_history()`) because ByteTrack IDs restart at 1; count objects by `(object_id, session)`. `main.py` logs STANDARD events once per object and snapshots ALARM JPGs at most every `ALARM_SNAPSHOT_INTERVAL` seconds per object. `stop()` drains the queue before clearing `is_running`.
+- Web: uvicorn runs `tactical_web_dashboard.app` in its own thread. `main.py` injects the engine and detector via `set_engine_ref()` so the web terminal can switch sources. Every endpoint uses HTTP Basic Auth (`verify_credentials`), including `/evidence_captures/{name}`, which is an authenticated route, not a `StaticFiles` mount (mounts bypass `Depends`). DB endpoints are plain `def` (threadpool). MJPEG frames are downscaled to 480p and encoded once per frame (`latest_seq`) for all clients.
+- `OmniVoice` (faster-whisper, `alfa` wake word) and `OmniLidar` (serial, with a simulation fallback) each run their own listener thread.
+- Tk menus (`target_menu.py`, `media_menu.py`): every Tk call must go through `tk_policy.submit()`, which runs it on one dedicated Tk service thread. Never call `tk.Tk()` from another thread, because that causes Tcl cross-thread delete errors (see the `tk_policy.py` docstring). `OMNIVISION_TK=0` disables Tk entirely, and `tk_policy.shutdown()` must run before process exit.
+
+**Detector** (`omni_detector.py`): runs inference every `PROCESS_INTERVAL` frames and redraws cached detections on the frames in between. It loads `<MODEL_NAME>.engine` if that file exists, otherwise `<MODEL_NAME>.pt`. On CUDA it uses FP16 via `quantize=16` (the ultralytics ≥8.4 API, not `half=True`). If warmup runs out of memory, it falls back to 480p on CPU. Each threat has an `event_type` of `STANDARD`, `ALARM` (inside a polygon zone, or alarm mode with a selected target class) or `ANOMALY` (loitering past `LOITER_THRESHOLD`). Polygon zone coordinates are given in a 1280x720 reference frame; `_build_zones()` rescales them to the actual frame size and rebuilds when it changes. FP16 args live in `self.infer_kw` (`quantize=16`, falling back to `half=True` if the installed ultralytics rejects `quantize`). A tracked object keeps its loiter timer through up to 5 s of missed detections.
+
+## Security constraints already in place
+
+- `main.py:run_web_server` binds to `0.0.0.0` only when `C2_ALLOW_LAN=1` **and** `SystemState.C2_USES_DEFAULT_CREDS` is false (default `admin/1234` or the `.env.example` placeholder password counts as default). Otherwise it stays on `127.0.0.1`. Keep that guard.
+- `DELETE /api/wipe` deletes only the log rows and `ALARM_*` images.
+
+## Not in the repo
+
+Model weights (`*.pt`, `*.engine`), `whisper_model_local/`, `*.db`, media files in `Video_Analiz/`, evidence images and `.env` are all gitignored. Note that `*.jpg` and `*.png` are gitignored repo-wide. `horizon_engine.py` appears in `proje.md`, but it is roadmap only and does not exist.

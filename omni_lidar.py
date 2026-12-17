@@ -68,6 +68,7 @@ class OmniLidar:
             logger.info("[*] Seri port bulunamadi, simulasyon modu aktif.")
             self.ser = None
 
+        SystemState.LIDAR_SIMULATED = self.ser is None
         buffer = ""
         while self.is_running:
             try:

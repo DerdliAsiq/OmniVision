@@ -5,7 +5,10 @@ import io
 import time
 import threading
 import logging
-import speech_recognition as sr
+try:
+    import speech_recognition as sr
+except ImportError:
+    sr = None
 from config import SystemState
 
 os.environ["PYTHONIOENCODING"] = "utf-8"
@@ -13,7 +16,10 @@ os.environ["PYTHONUTF8"] = "1"
 os.environ["LANG"] = "en_US.UTF-8"
 os.environ["LC_ALL"] = "en_US.UTF-8"
 os.environ['PYGAME_HIDE_SUPPORT_PROMPT'] = "hide"
-import pygame
+try:
+    import pygame
+except ImportError:
+    pygame = None
 
 try:
     from faster_whisper import WhisperModel, download_model
@@ -43,8 +49,8 @@ class OmniVoice:
         except:
             pass
         
-        if WhisperModel is None:
-            logger.error("[X] faster-whisper paketi eksik! Ses motoru başlatılamadı.")
+        if WhisperModel is None or sr is None:
+            logger.error("[X] faster-whisper veya SpeechRecognition paketi eksik! Ses motoru başlatılamadı.")
             return
             
         try:
@@ -79,7 +85,7 @@ class OmniVoice:
             logger.error(f"[X] Ses motoru başlatma hatası: {e}")
 
     def play_feedback(self, audio_file):
-        file_path = os.path.join("c2_audio", audio_file)
+        file_path = os.path.join(str(SystemState.BASE_DIR), "c2_audio", audio_file)
         if os.path.exists(file_path):
             self.is_speaking = True 
             try:

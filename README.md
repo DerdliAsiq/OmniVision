@@ -69,6 +69,7 @@ Diagnostics:
 
 ```shell
 python test_project.py
+python -m unittest discover -s tests -v   # behaviour tests (web/zone tests need fastapi+httpx / supervision)
 python test_mic.py   # microphone check for Voice C2
 ```
 
