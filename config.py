@@ -55,6 +55,7 @@ class SystemState:
     ALARM_SNAPSHOT_INTERVAL = 30.0
     # Arayuz durumu (main.py gunceller, /api/state okur).
     CURRENT_FPS = 0.0
+    INFER_HZ = 0.0   # saniyedeki tamamlanan cikarim (InferencePipeline)
     ALARM_EVENT_COUNT = 0
     LAST_ALARM = {"ts": 0.0, "label": "", "image": "", "id": None}
     # Takip oturumu: ByteTrack ID'leri kaynak degisince/yeniden baslayinca 1'den baslar.
@@ -94,6 +95,8 @@ class SystemState:
 
     # Detector / tracker ayarlari (tek kaynak)
     PROCESS_INTERVAL = int(os.getenv("PROCESS_INTERVAL", "3") or 3)
+    # Kaynak kareleri bu genisligi asarsa girisde kucultulur (0 = kapali). Model 640'a olcekler, dogruluk ayni.
+    MAX_FRAME_WIDTH = int(os.getenv("MAX_FRAME_WIDTH", "1280") or 0)
 
     # Polygon Zone (Sanal Çit) Yapılandırması
     # Not: koordinatlar 1280x720 referans cerceveye gore olceklenir

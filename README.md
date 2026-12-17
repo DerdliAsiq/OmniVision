@@ -147,7 +147,10 @@ Copy `.env.example` to `.env`:
 | `C2_ALLOW_LAN` | `0` | Set `1` to bind `0.0.0.0` (trusted LAN/VPN only, no HTTPS). |
 | `C2_PORT` | `8000` | Web port. |
 | `LIDAR_PORT` / `LIDAR_BAUD` | `auto` / `115200` | Force e.g. `COM4` or `/dev/ttyUSB0`. |
-| `PROCESS_INTERVAL` | `3` | Inference stride (1 = every frame). |
+| `PROCESS_INTERVAL` | `3` | Inference spacing in source frames (1 = every frame). Inference runs in its own thread, so display FPS no longer depends on it. |
+| `MAX_FRAME_WIDTH` | `1280` | Wider frames (1080p/4K) are downscaled once on read; the model resizes to 640 anyway. `0` disables. |
+| `OMNIVISION_PROFILE` | `0` | `1` logs per-stage timings (draw/HUD/web/imshow) and inference rate every 5 s. |
+| `OMNIVISION_SYNC` | `0` | `1` runs inference inside the display loop (old behaviour, for comparison). |
 | `OMNIVISION_TK` | `1` | `0` disables Tk menus. |
 | `HEADLESS` | `0` | `1` disables the OpenCV window. |
 

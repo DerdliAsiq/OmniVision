@@ -245,7 +245,7 @@ class ValidationSuite:
             assert "ord('h')" in main_src or 'ord("h")' in main_src, "DEBUG hotkey H'ye tasinmali (F1/cv2 bug)"
             assert "0x70" not in main_src or "ord('h')" in main_src, "Eski 0x70 F1 kontrolu kalmis"
             assert "DB_PATH" in (self.project_root / "config.py").read_text(encoding="utf-8"), "DB_PATH tek kaynak olmali"
-            assert "get_frame" in engine_source and ".copy()" in engine_source, "get_frame copy-on-read olmali"
+            assert "def get_frame" in engine_source and "wait_for_frame" in engine_source and "frame_id" in engine_source, "engine kare kimligi + wait_for_frame saglamali"
             dash_src = (self.project_root / "tactical_web_dashboard.py").read_text(encoding="utf-8")
             assert "shell=True" not in dash_src, "shell=True kalmis (pactl)"
             assert "Bilinmeyen komut" in dash_src, "API unknown-action validasyonu eksik"

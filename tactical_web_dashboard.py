@@ -77,6 +77,9 @@ async def evidence_file(name: str, credentials: HTTPBasicCredentials = Depends(v
 
 latest_frame = None
 latest_seq = 0          # her yeni kareyle artar: MJPEG yalniz yeni karede encode eder
+_active_streams = 0     # acik /video_feed baglantisi: 0 ise kare kucultme/encode hic yapilmaz
+_last_web_update = 0.0
+WEB_MAX_FPS = 20.0      # web yayini ust siniri (ana dongu daha hizli olsa da)
 frame_lock = threading.Lock()
 _enc_cache = {"seq": -1, "bytes": None}   # tum istemciler ayni JPEG'i paylasir
 _enc_lock = threading.Lock()
@@ -91,7 +94,14 @@ def set_engine_ref(engine=None, detector=None):
     _detector_ref = detector
 
 def update_video_frame(frame):
-    global latest_frame, latest_seq
+    global latest_frame, latest_seq, _last_web_update
+    # Kimse izlemiyorsa veya cok sik cagriliyorsa yeniden boyutlandirma maliyetini oduyoruz.
+    if _active_streams <= 0:
+        return
+    now = time.monotonic()
+    if now - _last_web_update < 1.0 / WEB_MAX_FPS:
+        return
+    _last_web_update = now
     try:
         # Web yayını 480p Downscale (Ağ bant genişliği optimizasyonu)
         h, w = frame.shape[:2]
@@ -120,19 +130,24 @@ def _encoded_latest():
         return _enc_cache["bytes"], seq
 
 async def video_generator():
+    global _active_streams
     last_seq = -1
-    while True:
-        if latest_frame is None or latest_seq == last_seq:
+    _active_streams += 1   # update_video_frame yalniz izleyen varsa kareyi hazirlar
+    try:
+        while True:
+            if latest_frame is None or latest_seq == last_seq:
+                await asyncio.sleep(0.03)
+                continue
+            # Encode olay dongusunu bloklamasin: thread'de.
+            data, seq = await asyncio.to_thread(_encoded_latest)
+            if data is None:
+                await asyncio.sleep(0.03)
+                continue
+            last_seq = seq
+            yield (b'--frame\r\n' b'Content-Type: image/jpeg\r\n\r\n' + data + b'\r\n')
             await asyncio.sleep(0.03)
-            continue
-        # Encode olay dongusunu bloklamasin: thread'de.
-        data, seq = await asyncio.to_thread(_encoded_latest)
-        if data is None:
-            await asyncio.sleep(0.03)
-            continue
-        last_seq = seq
-        yield (b'--frame\r\n' b'Content-Type: image/jpeg\r\n\r\n' + data + b'\r\n')
-        await asyncio.sleep(0.03)
+    finally:
+        _active_streams = max(0, _active_streams - 1)
 
 @app.get("/video_feed")
 async def video_feed(credentials: HTTPBasicCredentials = Depends(verify_credentials)):

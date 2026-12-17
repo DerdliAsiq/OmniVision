@@ -1,4 +1,5 @@
 import logging
+import threading
 import cv2
 import time
 import warnings
@@ -42,7 +43,11 @@ class OmniDetector:
         self.last_strobe_boxes = []
         self.last_strobe_labels = []
         self.last_threats = []
-        
+        # Cikarim ayri thread'de kosabilir: sonuc anlik goruntusu _state_lock altinda degisir,
+        # cikarim/reset _infer_lock ile birbirini bekler (kilit sirasi: _infer_lock -> _state_lock).
+        self._state_lock = threading.RLock()
+        self._infer_lock = threading.Lock()
+
         if YOLO is None:
             raise RuntimeError("[X] ultralytics paketi bulunamadı.")
 
@@ -55,6 +60,7 @@ class OmniDetector:
         # infer_kw: her model cagrisina eklenen FP16 argumani (CPU'da bos).
         if torch and torch.cuda.is_available():
             self.device = 0
+            torch.backends.cudnn.benchmark = True  # sabit 640 giris: en hizli cekirdekleri sec
             self.infer_kw = {"quantize": 16}  # FP16 (Bellek Tüketimi Yarıya İner)
             logger.info(f"[*] GPU Aktif. VRAM Tüketimi FP16 (Yarı Hassasiyet) ile optimize edildi.")
         else:
@@ -127,24 +133,27 @@ class OmniDetector:
         cv2.polylines(frame, [polygon], True, color, 2)
 
     def _draw_cached(self, frame):
-        if self.last_detections is None:
-            return frame
+        """Son cikarim sonuclarini verilen karenin KOPYASINA cizer (frame'e dokunmaz)."""
+        with self._state_lock:  # tutarli goruntu: ayni cikarimin tum listeleri
+            dets, labels = self.last_detections, self.last_labels
+            anom_boxes, anom_labels = self.last_anomaly_boxes, self.last_anomaly_labels
+            strobe_boxes, strobe_labels = self.last_strobe_boxes, self.last_strobe_labels
 
-        if len(self.last_labels) != len(self.last_detections):
+        if dets is None or len(labels) != len(dets):
             return frame.copy()
 
         processed_frame = frame.copy()
-        
-        processed_frame = self.box_annotator.annotate(scene=processed_frame, detections=self.last_detections)
-        processed_frame = self.label_annotator.annotate(scene=processed_frame, detections=self.last_detections, labels=self.last_labels)
-        processed_frame = self.trace_annotator.annotate(scene=processed_frame, detections=self.last_detections)
 
-        for i, box in enumerate(self.last_anomaly_boxes):
+        processed_frame = self.box_annotator.annotate(scene=processed_frame, detections=dets)
+        processed_frame = self.label_annotator.annotate(scene=processed_frame, detections=dets, labels=labels)
+        processed_frame = self.trace_annotator.annotate(scene=processed_frame, detections=dets)
+
+        for i, box in enumerate(anom_boxes):
             x1, y1, x2, y2 = map(int, box)
-            is_orange = int(time.time() * 4) % 2 == 0 
+            is_orange = int(time.time() * 4) % 2 == 0
             box_color = (0, 165, 255) if is_orange else (15, 15, 15)
             cv2.rectangle(processed_frame, (x1, y1), (x2, y2), box_color, 3)
-            cv2.putText(processed_frame, self.last_anomaly_labels[i], (x1 + 5, y1 - 5), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 165, 255), 2)
+            cv2.putText(processed_frame, anom_labels[i], (x1 + 5, y1 - 5), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 165, 255), 2)
 
         if SystemState.POLYGON_ZONES_ACTIVE:
             for polygon, color in zip(self.zone_polys, self.zone_colors):
@@ -153,47 +162,55 @@ class OmniDetector:
                 except Exception:
                     pass
 
-        if SystemState.ALARM_MODE and len(self.last_strobe_boxes) > 0:
+        if SystemState.ALARM_MODE and len(strobe_boxes) > 0:
             SystemState.IS_THREAT_DETECTED = True
-            is_red = int(time.time() * 6) % 2 == 0 
+            is_red = int(time.time() * 6) % 2 == 0
             strobe_color = (0, 0, 255) if is_red else (10, 10, 10)
-            for i, box in enumerate(self.last_strobe_boxes):
+            for i, box in enumerate(strobe_boxes):
                 x1, y1, x2, y2 = map(int, box)
                 cv2.rectangle(processed_frame, (x1, y1), (x2, y2), strobe_color, 4)
-                cv2.putText(processed_frame, self.last_strobe_labels[i], (x1 + 5, y1 - 5), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 255, 255), 2)
+                cv2.putText(processed_frame, strobe_labels[i], (x1 + 5, y1 - 5), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 255, 255), 2)
 
         return processed_frame
 
     def reset_history(self):
         """Kaynak degisiminde eski takip ID'lerini tasiyma."""
-        self.track_history = {}
-        self.track_seen = {}
-        # Takip ID'leri 1'den baslar: DB'de farkli oturumlar karismasin diye oturum no yenile.
-        SystemState.TRACK_SESSION = int(time.time() * 1000)
-        self.last_detections = None
-        self.last_labels = []
-        self.last_anomaly_boxes = []
-        self.last_anomaly_labels = []
-        self.last_strobe_boxes = []
-        self.last_strobe_labels = []
-        self.last_threats = []
-        try:
-            self.tracker = sv.ByteTrack()
-        except Exception:
-            pass
+        with self._infer_lock:  # suren bir cikarim bitsin, eski tracker'a yazmasin
+            with self._state_lock:
+                self.track_history = {}
+                self.track_seen = {}
+                # Takip ID'leri 1'den baslar: DB'de farkli oturumlar karismasin diye oturum no yenile.
+                SystemState.TRACK_SESSION = int(time.time() * 1000)
+                self.last_detections = None
+                self.last_labels = []
+                self.last_anomaly_boxes = []
+                self.last_anomaly_labels = []
+                self.last_strobe_boxes = []
+                self.last_strobe_labels = []
+                self.last_threats = []
+            try:
+                self.tracker = sv.ByteTrack()
+            except Exception:
+                pass
 
-    def process(self, frame):
-        self.frame_count += 1
+    # ------------------------------------------------------------------ cikarim (ayri thread'den cagrilabilir)
+    def infer(self, frame):
+        """Yalniz cikarim + takip + tehdit hesabi (cizim yok). Donus: tehdit listesi.
+        InferencePipeline'in thread'i cagirir; sonuclari son-goruntu olarak yayinlar."""
+        with self._infer_lock:
+            if not SystemState.TRACKING_ACTIVE or self.model is None:
+                return []
+            return self._infer(frame)
+
+    def draw(self, frame):
+        """Son sonuclari kareye cizip kopya dondurur (cikarim beklemez)."""
         SystemState.IS_THREAT_DETECTED = False
-
         if not SystemState.TRACKING_ACTIVE or self.model is None:
-            return frame.copy(), []
+            return frame.copy()
+        return self._draw_cached(frame)
 
-        # [PERFORMANS] Her karede inferance yapmayı engelle, önbellektekini çiz.
-        # Not: cached karelerde eski tehditler tekrar loglanmasin diye bos liste don.
-        if self.frame_count % self.process_interval != 0 and self.last_detections is not None:
-            return self._draw_cached(frame), []
-
+    def _infer(self, frame):
+        threats = []
         try:
             fh, fw = frame.shape[:2]
             if (fw, fh) != self.zone_dims:
@@ -211,8 +228,8 @@ class OmniDetector:
                         self.zone_masks[zi] = None
 
             current_ids = []
-            self.last_labels, self.last_anomaly_boxes, self.last_anomaly_labels = [], [], []
-            self.last_strobe_boxes, self.last_strobe_labels, self.last_threats = [], [], []
+            labels, anom_boxes, anom_labels = [], [], []
+            strobe_boxes, strobe_labels = [], []
 
             if detections.tracker_id is not None:
                 # ALARM acik ama hedef secilmemisse kullaniciyi bir kez uyar.
@@ -222,7 +239,7 @@ class OmniDetector:
                 for i in range(len(detections)):
                     tracker_id = int(detections.tracker_id[i])
                     current_ids.append(tracker_id)
-                    
+
                     now_m = time.monotonic()
                     self.track_seen[tracker_id] = now_m
                     if tracker_id not in self.track_history:
@@ -232,7 +249,7 @@ class OmniDetector:
                     class_name = results.names[detections.class_id[i]].upper()
                     confidence = float(detections.confidence[i])
                     box = detections.xyxy[i]
-                    
+
                     in_zone = False
                     if SystemState.POLYGON_ZONES_ACTIVE:
                         for mask in self.zone_masks:
@@ -242,7 +259,7 @@ class OmniDetector:
                                     break
                             except Exception:
                                 pass
-                    
+
                     event_type = "STANDARD"
                     if in_zone or (SystemState.ALARM_MODE and detections.class_id[i] in SystemState.ACTIVE_TARGET_IDS):
                         event_type = "ALARM"
@@ -252,17 +269,17 @@ class OmniDetector:
                         event_type = "ANOMALY"
 
                     if event_type == "ANOMALY":
-                        self.last_labels.append("") 
-                        self.last_anomaly_boxes.append(box)
-                        self.last_anomaly_labels.append(f"[ANOMALY: {int(elapsed_time)}s] {class_name}")
+                        labels.append("")
+                        anom_boxes.append(box)
+                        anom_labels.append(f"[ANOMALY: {int(elapsed_time)}s] {class_name}")
                     else:
-                        self.last_labels.append(f"#{tracker_id} {class_name} %{int(confidence*100)}")
-                        
-                    if event_type == "ALARM":
-                        self.last_strobe_boxes.append(box)
-                        self.last_strobe_labels.append(f"#{tracker_id} {class_name} [LOCKED]")
+                        labels.append(f"#{tracker_id} {class_name} %{int(confidence*100)}")
 
-                    self.last_threats.append({
+                    if event_type == "ALARM":
+                        strobe_boxes.append(box)
+                        strobe_labels.append(f"#{tracker_id} {class_name} [LOCKED]")
+
+                    threats.append({
                         'id': tracker_id,
                         'label': class_name,
                         'event_type': event_type,
@@ -279,13 +296,30 @@ class OmniDetector:
                 del self.track_history[t_id]
                 self.track_seen.pop(t_id, None)
 
-            self.last_detections = detections
+            # Sonuclari tek hamlede yayinla: cizim thread'i yarim liste gormesin.
+            with self._state_lock:
+                self.last_labels, self.last_anomaly_boxes, self.last_anomaly_labels = labels, anom_boxes, anom_labels
+                self.last_strobe_boxes, self.last_strobe_labels = strobe_boxes, strobe_labels
+                self.last_threats = threats
+                self.last_detections = detections
 
         except Exception as e:
             logger.error(f"Detection failed: {e}")
+            return []
 
-        # [SIFIR HATA & VRAM İZOLASYONU] OOM (Out of Memory) Koruması
-        if self.frame_count % 60 == 0 and torch and torch.cuda.is_available():
-            torch.cuda.empty_cache()
+        return threats
 
-        return self._draw_cached(frame), self.last_threats
+    # ------------------------------------------------------------------ eski senkron yol (OMNIVISION_SYNC=1, testler)
+    def process(self, frame):
+        self.frame_count += 1
+        SystemState.IS_THREAT_DETECTED = False
+
+        if not SystemState.TRACKING_ACTIVE or self.model is None:
+            return frame.copy(), []
+
+        # Her karede cikarim yapma; onbellektekini ciz. Cached karelerde eski tehditler tekrar loglanmasin.
+        if self.frame_count % self.process_interval != 0 and self.last_detections is not None:
+            return self._draw_cached(frame), []
+
+        threats = self.infer(frame)
+        return self._draw_cached(frame), threats

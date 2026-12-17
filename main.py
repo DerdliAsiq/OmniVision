@@ -6,6 +6,8 @@ import uvicorn
 import os
 from omni_engine import OmniEngine
 from omni_detector import OmniDetector
+from omni_pipeline import InferencePipeline
+from perf import StageProfiler
 from omni_ui import TacticalUI
 from omni_database import OmniDatabase
 from omni_voice import OmniVoice 
@@ -116,12 +118,17 @@ def main():
     last_log_state = {}
     LOG_STATE_TTL = 600.0
     LOG_STATE_MAX = 500
-    frame_times = []
     last_final = None
-    # Ayni kareyi iki kez tespite sokma (duraklatma / kameradan hizli dongu): son sonucu yeniden kullan.
+    # Ayni kareyi iki kez isleme (duraklatma / kameradan hizli dongu): son sonucu yeniden kullan.
     last_fid = None
     last_processed = None
     last_inference_ms = 0.0
+    last_new_time = None   # son YENI karenin zamani: gosterilen FPS = gercek kare hizi
+    fps_ema = 0.0
+    last_ui_time = 0.0
+    # Cikarim ayri thread'de: goruntu/HUD cikarimi beklemez. OMNIVISION_SYNC=1 eski senkron davranisi geri getirir.
+    pipeline = None if os.getenv("OMNIVISION_SYNC", "0") == "1" else InferencePipeline(detector)
+    prof = StageProfiler(os.getenv("OMNIVISION_PROFILE", "0") == "1")
     
     try:
         while True:
@@ -175,22 +182,46 @@ def main():
                         cv2.waitKey(1)
                 continue
                 
+            prof.begin()
             fid = getattr(engine, "frame_id", None)
-            if fid is not None and fid == last_fid and last_processed is not None:
-                processed_frame, threats, inference_ms = last_processed, [], last_inference_ms
-            else:
-                t0 = time.perf_counter()
-                processed_frame, threats = detector.process(frame)
-                inference_ms = (time.perf_counter() - t0) * 1000
+            if fid is None:  # eski motor: kendi sayacimiz
+                fid = (last_fid or 0) + 1
+            new_frame = fid != last_fid
+            threats = []
+            now = time.time()
+            if new_frame:
+                if pipeline is not None:
+                    pipeline.submit(frame, fid)
+                    processed_frame = detector.draw(frame)
+                    inference_ms = pipeline.infer_ms
+                else:  # OMNIVISION_SYNC=1
+                    t0 = time.perf_counter()
+                    processed_frame, threats = detector.process(frame)
+                    inference_ms = (time.perf_counter() - t0) * 1000
                 last_fid, last_processed, last_inference_ms = fid, processed_frame, inference_ms
-            
-            new_time = time.time()
-            fps = 1 / (new_time - prev_time) if (new_time - prev_time) > 0 else 0
-            prev_time = new_time
+                if last_new_time is not None and now > last_new_time:
+                    inst = 1.0 / (now - last_new_time)
+                    fps_ema = inst if fps_ema == 0.0 else 0.85 * fps_ema + 0.15 * inst
+                last_new_time = now
+            else:
+                processed_frame, inference_ms = last_processed, last_inference_ms
+            if pipeline is not None:
+                threats = pipeline.pop_threats()
+                inference_ms = pipeline.infer_ms
+                SystemState.INFER_HZ = pipeline.infer_hz
+            fps = fps_ema
             SystemState.CURRENT_FPS = fps
+            prof.lap("cizim")
 
-            final_frame = ui.draw_dashboard(processed_frame, fps, engine, inference_ms)
-            
+            # HUD/web/imshow yalniz yeni karede (ya da en az 100 ms'de bir): tekrar karede bos is yok.
+            redraw = new_frame or last_final is None or (now - last_ui_time) >= 0.1
+            if redraw:
+                final_frame = ui.draw_dashboard(processed_frame, fps, engine, inference_ms)
+                last_ui_time = now
+            else:
+                final_frame = last_final
+            prof.lap("hud")
+
             curr_time = time.time()
             # TTL evict: uzun calismada last_log_state sissin diye periyodik temizle.
             if len(last_log_state) > LOG_STATE_MAX:
@@ -254,19 +285,19 @@ def main():
                         )
                         last_log_state[obj_id] = {"time": curr_time, "type": e_type, "snap": prev_snap}
 
-            tactical_web_dashboard.update_video_frame(final_frame)
-            if not headless:
-                cv2.imshow(window_name, final_frame)
-            try:
+            prof.lap("log")
+            if redraw:
+                tactical_web_dashboard.update_video_frame(final_frame)
+                prof.lap("web")
+                if not headless:
+                    cv2.imshow(window_name, final_frame)
                 last_final = final_frame
-            except Exception:
-                pass
-            
+                prof.lap("imshow")
             if headless:
-                time.sleep(0.01)
                 key = 255  # headless'ta klavye yok
             else:
                 key = cv2.waitKey(1) & 0xFF
+            prof.lap("tus")
             if key == ord('q'): break
             elif key == ord('d'): SystemState.SHOW_DASHBOARD = not SystemState.SHOW_DASHBOARD
             elif key == ord('t'): SystemState.TRACKING_ACTIVE = not SystemState.TRACKING_ACTIVE
@@ -319,21 +350,25 @@ def main():
                 SystemState.DEBUG_MODE = not SystemState.DEBUG_MODE
                 print(f"[*] DEBUG MOD: {'AKTİF' if SystemState.DEBUG_MODE else 'PASİF'}")
 
-            elapsed_ms = (time.perf_counter() - loop_start) * 1000
-            frame_times.append(elapsed_ms)
-            if len(frame_times) > 30:
-                frame_times.pop(0)
-            avg_ms = sum(frame_times) / len(frame_times)
-            if avg_ms < 20:
-                remaining = 20 - avg_ms
-                if remaining > 1 and remaining < 50:
-                    time.sleep(remaining / 1000.0)
+            # Yeni kare gelene kadar uyu (en fazla 20 ms): bos donmez, yeni kare gecikmeden alinir.
+            if hasattr(engine, "wait_for_frame"):
+                engine.wait_for_frame(last_fid, 0.02)
+            else:
+                time.sleep(0.005)
+            prof.lap("bekle")
+            line = prof.frame(1 if new_frame else 0)
+            if line:
+                if pipeline is not None:
+                    line += f" | cikarim={pipeline.infer_ms:.0f}ms {pipeline.infer_hz:.1f}/sn atlanan={pipeline.frames_skipped}"
+                logger.info(line)
 
     except KeyboardInterrupt:
         print("[!] Kullanıcı tarafından durduruldu.")
     except Exception as e:
         logger.error(f"Unexpected error in main loop: {e}")
     finally:
+        if pipeline is not None:
+            pipeline.stop()
         # Tk servis thread'ini once graceful kapat (daemon abort -> Tcl_AsyncDelete olmasin).
         try:
             tk_policy.shutdown(timeout=3.0)

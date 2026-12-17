@@ -237,6 +237,91 @@ class TargetMenuKeyTests(unittest.TestCase):
             tk_policy.tk_enabled, tk_policy.is_active, tk_policy.submit = orig
 
 
+class PipelineTests(unittest.TestCase):
+    """Cikarim thread'i: ana dongu beklemez, en yeni kare alinir, PROCESS_INTERVAL korunur."""
+
+    class FakeDetector:
+        def __init__(self, interval=1, delay=0.0):
+            self.process_interval, self.delay, self.seen = interval, delay, []
+
+        def infer(self, frame):
+            import time
+            time.sleep(self.delay)
+            self.seen.append(frame)
+            return [{"id": frame}]
+
+    def _wait(self, cond, timeout=3.0):
+        import time
+        end = time.time() + timeout
+        while time.time() < end and not cond():
+            time.sleep(0.01)
+        return cond()
+
+    def test_latest_frame_wins_and_submit_does_not_block(self):
+        import time
+        from omni_pipeline import InferencePipeline
+        det = self.FakeDetector(delay=0.15)
+        pl = InferencePipeline(det)
+        try:
+            t = time.time()
+            for fid in range(1, 8):          # cikarimdan cok hizli gonder
+                pl.submit(fid, fid)
+            self.assertLess(time.time() - t, 0.1)             # submit bloklamaz
+            self.assertTrue(self._wait(lambda: 7 in det.seen))  # en yeni kare mutlaka islenir
+            self.assertLess(len(det.seen), 7)                 # aradakilerin cogu atildi
+            self.assertGreater(pl.frames_skipped, 0)
+            threats = pl.pop_threats()
+            self.assertTrue(any(x["id"] == 7 for x in threats))
+            self.assertEqual(pl.pop_threats(), [])            # ikinci alis bos
+        finally:
+            pl.stop()
+
+    def test_process_interval_is_respected(self):
+        from omni_pipeline import InferencePipeline
+        det = self.FakeDetector(interval=3)
+        pl = InferencePipeline(det)
+        try:
+            pl.submit(1, 1)
+            self.assertTrue(self._wait(lambda: det.seen == [1]))
+            pl.submit(2, 2)          # 2-1 < 3: islenmemeli
+            pl.submit(3, 3)          # 3-1 < 3: islenmemeli
+            import time
+            time.sleep(0.3)
+            self.assertEqual(det.seen, [1])
+            pl.submit(4, 4)          # 4-1 >= 3: islenir
+            self.assertTrue(self._wait(lambda: det.seen == [1, 4]))
+        finally:
+            pl.stop()
+
+
+class ProfilerAndFormatTests(unittest.TestCase):
+    def test_stage_profiler_summary(self):
+        from perf import StageProfiler
+        t = [0.0]
+        p = StageProfiler(True, interval=0.25, clock=lambda: t[0])
+        p.begin()
+        line = None
+        for _ in range(10):
+            t[0] += 0.010; p.lap("cizim")
+            t[0] += 0.020; p.lap("hud")
+            line = line or p.frame(1)        # ilk ozet (pencere 0.25 sn dolunca)
+        self.assertIsNotNone(line)
+        self.assertIn("cizim=10.0ms", line)
+        self.assertIn("hud=20.0ms", line)
+        self.assertIn("33.3 kare/sn", line)  # 30 ms/kare
+        self.assertIsNone(StageProfiler(False).frame(1))   # kapaliyken sessiz
+
+    def test_youtube_format_prefers_h264_720p(self):
+        import omni_engine
+        first = omni_engine.YT_DOWNLOAD_FORMAT.split("/")[0]
+        self.assertIn("vcodec^=avc1", first)
+        self.assertIn("height<=720", first)
+        self.assertIn("fps<=30", first)
+        self.assertNotIn("av01", omni_engine.YT_DOWNLOAD_FORMAT)
+        with open(os.path.join(ROOT, "omni_engine.py"), encoding="utf-8") as fh:
+            self.assertIn('_h264.mp4', fh.read())   # eski AV1/4K onbellek dosyalari kullanilmasin
+
+
 class ThemeSyncTests(unittest.TestCase):
     def test_css_matches_python_palette(self):
         import re
@@ -270,6 +355,16 @@ class HudTests(unittest.TestCase):
         SS.SHOW_DASHBOARD = True
         SS.IS_THREAT_DETECTED = False
         SS.ACTIVE_TARGET_NAMES = []
+
+    def test_hud_does_not_mutate_input_frame(self):
+        import numpy as np
+        import omni_ui
+        from config import SystemState as SS
+        SS.SHOW_DASHBOARD = True
+        frame = np.full((480, 854, 3), 77, np.uint8)
+        before = frame.copy()
+        omni_ui.TacticalUI().draw_dashboard(frame, 24.0, None, 30.0)
+        self.assertTrue((frame == before).all())   # engine/dedektor ile paylasilan kare bozulmamali
 
     def test_text_helpers(self):
         from hud_text import get_font, wrap_text, fit_text, text_width

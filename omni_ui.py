@@ -69,6 +69,8 @@ class TacticalUI:
         self.last_alarm_time = 0.0
         self.alarm_cooldown = 2.0
         self.alarm_until = 0.0
+        self._panel_key = None   # sag panel yalniz gorunen bir sey degisince yeniden cizilir
+        self._panel_img = None
 
         # --- PYGAME SES BAŞLATMA ---
         try:
@@ -91,8 +93,7 @@ class TacticalUI:
 
     # ------------------------------------------------------------------ ana giris
     def draw_dashboard(self, frame, fps, engine=None, inference_ms=0):
-        # Engine'in paylasilan frame'ini mutate etme: kopya uzerinde calis.
-        frame = frame.copy()
+        # Girdi kareyi DEGISTIRME (engine/dedektor ile paylasilir). Tek kopya: cikis tuvaline.
         h, w = frame.shape[:2]
         s = _scale(h)
         now = time.time()
@@ -104,11 +105,33 @@ class TacticalUI:
                 threading.Thread(target=self._play_alarm_sound, daemon=True).start()
         alarm_active = now < self.alarm_until
 
-        self._draw_video_overlays(frame, w, h, s, fps, engine, alarm_active, now)
         if not SystemState.SHOW_DASHBOARD:
-            return frame
-        panel = self._render_panel(h, s, fps, engine, inference_ms)
-        return np.hstack((frame, panel))
+            out = frame.copy()
+            self._draw_video_overlays(out, w, h, s, fps, engine, alarm_active, now)
+            return out
+        # Kareyi dogrudan genis tuvale kopyala (eskiden: kopya + hstack = 2 buyuk kopya).
+        pw = int(round(360 * s))
+        canvas = np.empty((h, w + pw, 3), dtype=np.uint8)
+        view = canvas[:, :w]
+        view[:] = frame
+        self._draw_video_overlays(view, w, h, s, fps, engine, alarm_active, now)
+        canvas[:, w:] = self._panel(h, s, fps, engine, inference_ms)
+        return canvas
+
+    def _panel(self, h, s, fps, engine, inference_ms):
+        """Sag panel: PIL ile cizmek ~10+ ms; icerik cogu karede ayni (saat/CPU saniyede bir degisir).
+        Gorunen degerler (yuvarlanmis) degismedikce onceki goruntu yeniden kullanilir."""
+        SS = SystemState
+        key = (h, int(fps), int(inference_ms), int(getattr(SS, "INFER_HZ", 0.0) or 0), int(time.time()),
+               bool(SS.ALARM_MODE), tuple(SS.ACTIVE_TARGET_NAMES), bool(SS.TRACKING_ACTIVE),
+               bool(SS.VOICE_COMMANDS_ACTIVE), bool(SS.POLYGON_ZONES_ACTIVE), bool(SS.LIDAR_ACTIVE),
+               SS.LIDAR_DISTANCE, bool(getattr(SS, "LIDAR_SIMULATED", False)), bool(SS.SHOW_PERFORMANCE),
+               bool(SS.DEBUG_MODE), len(SS.ZONE_VIOLATIONS), int(getattr(engine, "frame_read_time", 0) or 0),
+               int(getattr(engine, "drop_count", 0) or 0))
+        if key != self._panel_key or self._panel_img is None:
+            self._panel_img = self._render_panel(h, s, fps, engine, inference_ms)
+            self._panel_key = key
+        return self._panel_img
 
     # ------------------------------------------------------------ video ustu katman
     def _source_label(self, engine):
@@ -325,7 +348,8 @@ class TacticalUI:
             body = 2 * row_h + 2 * px(36) + len(extra) * row_h
             y = card("TANI", body)
             kv_row(y, "FPS", str(int(fps)))
-            kv_row(y + row_h, "Çıkarım", f"{inference_ms:.0f} ms")
+            hz = float(getattr(SystemState, "INFER_HZ", 0.0) or 0.0)
+            kv_row(y + row_h, "Çıkarım", f"{inference_ms:.0f} ms" + (f" · {hz:.0f}/sn" if hz > 0 else ""))
             yb = y + 2 * row_h + px(4)
             bar_row(yb, "CPU", cpu_v)
             bar_row(yb + px(36), "Bellek", mem_v)

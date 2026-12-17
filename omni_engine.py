@@ -86,6 +86,10 @@ def is_video_file(s):
     return os.path.isfile(p) and p.lower().endswith(_get_supported_exts())
 
 
+# Tespit icin ses gerekmez: H.264 (avc1, her yerde hizli cozulur) video-only, <=720p, tercihen <=30 fps.
+# AV1/VP9 ve 1080p+ akislar OpenCV'de yavas cozulur ("YouTube'da FPS dusuk" sebebi). Yedekler sirayla.
+YT_DOWNLOAD_FORMAT = ("bv[vcodec^=avc1][height<=720][fps<=30][ext=mp4]/bv[vcodec^=avc1][height<=720][ext=mp4]/"
+                      "b[vcodec^=avc1][height<=720]/b[height<=720][ext=mp4]/b[height<=720]/b")
 ALLOWED_URL_SCHEMES = ("rtsp", "rtmp", "http", "https")
 YOUTUBE_HOSTS = ("youtube.com", "youtu.be", "youtube-nocookie.com")
 
@@ -232,7 +236,8 @@ def download_youtube_to_cache(youtube_url, timeout=180, max_cache_files=10, max_
     vdir = _get_video_dir()
     os.makedirs(vdir, exist_ok=True)
     vid = _youtube_id(youtube_url)
-    target = os.path.join(vdir, f"_yt_{vid}.mp4")
+    # _h264: eski surumde (AV1/VP9/yuksek cozunurluk olabilir) inen onbellek dosyalari yeniden indirilsin.
+    target = os.path.join(vdir, f"_yt_{vid}_h264.mp4")
     if os.path.isfile(target) and os.path.getsize(target) > 1024 * 100:
         logger.info(f"[*] YouTube cache kullaniliyor: {target}")
         return target
@@ -253,7 +258,7 @@ def download_youtube_to_cache(youtube_url, timeout=180, max_cache_files=10, max_
         pass
     # ffmpeg varsa merge yapar, yoksa progressive tek dosya indirir.
     cmd = exe_cmd + ["--js-runtimes", "node", "--js-runtimes", "deno",
-                     "--no-playlist", "-f", "mp4/best[height<=720]/best",
+                     "--no-playlist", "-f", YT_DOWNLOAD_FORMAT,
                      "--max-filesize", f"{int(max_file_mb)}M",
                      "--merge-output-format", "mp4", "-o", target, "--", str(youtube_url)]
     try:
@@ -301,6 +306,11 @@ class OmniEngine:
         self.ret, self.frame = False, None
         # Her yeni kare icin artar: ana dongu ayni kareyi iki kez islemesin.
         self.frame_id = 0
+        self._frame_cv = threading.Condition()  # yeni kare gelince ana donguyu uyandirir (bos bekleme yok)
+        try:
+            self._max_width = int(getattr(SystemState, "MAX_FRAME_WIDTH", 1280) or 0)
+        except Exception:
+            self._max_width = 1280
         self.is_running = False
         self.thread = threading.Thread(target=self._update, daemon=True)
         self.frame_read_time = 0.0
@@ -407,6 +417,13 @@ class OmniEngine:
             fps = float(fps) if fps and 1 <= fps <= 120 else 25.0
         except Exception:
             fps = 25.0
+        try:
+            fourcc = int(cap.get(cv2.CAP_PROP_FOURCC) or 0)
+            codec = "".join(chr((fourcc >> (8 * i)) & 0xFF) for i in range(4)).strip() or "?"
+            logger.info(f"[*] Video: {int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))}x{int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))} "
+                        f"@ {fps:.1f} fps, kodek={codec}: {os.path.basename(str(path))}")
+        except Exception:
+            pass
         return cap, fps
 
     def _open_video_file(self, path):
@@ -980,8 +997,18 @@ class OmniEngine:
                     frame = cv2.flip(frame, 1)
                 except Exception:
                     pass
+            # Cok genis kareleri (1080p/4K YouTube/RTSP) girişte bir kez kucult: model zaten 640'a olcekler,
+            # ama kopya/cizim/HUD/web maliyeti piksel sayisiyla artar. Dogruluk degismez.
+            if self._max_width and frame.shape[1] > self._max_width:
+                try:
+                    scale = self._max_width / float(frame.shape[1])
+                    frame = cv2.resize(frame, (self._max_width, max(1, int(frame.shape[0] * scale))), interpolation=cv2.INTER_AREA)
+                except Exception:
+                    pass
             self.frame = frame
             self.frame_id += 1
+            with self._frame_cv:
+                self._frame_cv.notify_all()
             # Seekable kaynakta PTS saati: monotonik, suruklenmesiz pacing.
             if stype == "video" or (stype in ("youtube-vod", "youtube") and getattr(self, "_yt_local", None)):
                 try:
@@ -1014,15 +1041,17 @@ class OmniEngine:
                 except Exception:
                     pass
 
+    def wait_for_frame(self, last_id, timeout=0.02):
+        """Yeni kare gelene (frame_id degisene) ya da timeout'a kadar bekle. Guncel frame_id'yi dondur."""
+        with self._frame_cv:
+            if self.frame_id == last_id:
+                self._frame_cv.wait(timeout)
+        return self.frame_id
+
     def get_frame(self):
-        # Paylasilan buffer'i disari verme: kopya don (UI/detector mutate edemez).
-        frm = self.frame
-        if frm is None:
-            return None
-        try:
-            return frm.copy()
-        except Exception:
-            return frm
+        # KOPYA YOK: _update her okumada yeni bir dizi atar ve eskisine bir daha yazmaz, bu yuzden
+        # referansi vermek guvenli. Cagiran kareyi yerinde DEGISTIRMEMELI (detector.draw kopyalar).
+        return self.frame
 
     def stop(self):
         self.is_running = False
