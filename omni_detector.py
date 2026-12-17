@@ -101,17 +101,30 @@ class OmniDetector:
     def _build_zones(self, w, h):
         """Poligonlar 1280x720 referans cerceveye gore tanimli; gercek kare boyutuna olceklenir."""
         scale = np.array([w / 1280.0, h / 720.0], dtype=np.float32)
-        instances, annotators, masks = [], [], []
+        instances, polys, colors, masks = [], [], [], []
         for z in SystemState.POLYGON_ZONES:
             polygon = (np.array(z["polygon"], dtype=np.float32) * scale).astype(np.int32)
-            zone = sv.PolygonZone(polygon=polygon)
-            b, g, r = z["color"]
-            color = sv.Color(r, g, b)
-            annotators.append(sv.PolygonZoneAnnotator(zone=zone, color=color, thickness=2))
-            instances.append(zone)
+            instances.append(sv.PolygonZone(polygon=polygon))
+            polys.append(polygon)
+            colors.append(tuple(int(c) for c in z["color"]))  # BGR
             masks.append(None)
-        self.zone_instances, self.zone_annotators, self.zone_masks = instances, annotators, masks
+        self.zone_instances, self.zone_polys, self.zone_colors, self.zone_masks = instances, polys, colors, masks
         self.zone_dims = (w, h)
+
+    @staticmethod
+    def _draw_zone(frame, polygon, color):
+        # sv.PolygonZoneAnnotator yerine kendi cizimimiz: supervision'in get_polygon_center'i
+        # numpy>=2.5'te 2B np.cross yuzunden coker. Yalniz yarim saydam dolgu + kontur.
+        x, y, bw, bh = cv2.boundingRect(polygon)
+        x0, y0 = max(x, 0), max(y, 0)
+        x1, y1 = min(x + bw, frame.shape[1]), min(y + bh, frame.shape[0])
+        if x1 <= x0 or y1 <= y0:
+            return
+        roi = frame[y0:y1, x0:x1]
+        overlay = roi.copy()
+        cv2.fillPoly(overlay, [polygon - np.array([x0, y0], dtype=np.int32)], color)
+        cv2.addWeighted(overlay, 0.15, roi, 0.85, 0, roi)
+        cv2.polylines(frame, [polygon], True, color, 2)
 
     def _draw_cached(self, frame):
         if self.last_detections is None:
@@ -134,9 +147,9 @@ class OmniDetector:
             cv2.putText(processed_frame, self.last_anomaly_labels[i], (x1 + 5, y1 - 5), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 165, 255), 2)
 
         if SystemState.POLYGON_ZONES_ACTIVE:
-            for annotator in self.zone_annotators:
+            for polygon, color in zip(self.zone_polys, self.zone_colors):
                 try:
-                    processed_frame = annotator.annotate(scene=processed_frame)
+                    self._draw_zone(processed_frame, polygon, color)
                 except Exception:
                     pass
 

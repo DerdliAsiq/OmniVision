@@ -1,15 +1,16 @@
 # requirements for OmniVision project (Saha / Raspberry Pi 5 - ARM64, CPU only)
 # Kurulum: pip install -r requirements-pi.txt
-# NOT: CUDA index YOK - Pi 5'te CPU torch kullanilir.
+# NOT: Pi 5 (aarch64) PyPI'de zaten CPU torch gelir. x86'da CPU-only istersen once:
+#   pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
 
---index-url https://download.pytorch.org/whl/cpu
+--extra-index-url https://download.pytorch.org/whl/cpu
 
 opencv-python
 ultralytics
 torch
 psutil
 numpy
-supervision
+supervision<0.27  # 0.27+ sv.ByteTrack'i kaldirdi (trackers paketine tasindi)
 fastapi
 uvicorn
 pygame

@@ -8,7 +8,7 @@ ultralytics
 torch==2.6.0+cu124
 psutil
 numpy
-supervision
+supervision<0.27  # 0.27+ sv.ByteTrack'i kaldirdi (trackers paketine tasindi)
 fastapi
 uvicorn
 pygame
