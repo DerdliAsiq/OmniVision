@@ -1,6 +1,6 @@
 # --- OMNIVISION SECURITY SHIELD ---
 # Sanal Ortam ve Önbellekler
-venv/
+venv*/
 __pycache__/
 *.pyc
 

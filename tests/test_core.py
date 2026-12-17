@@ -176,6 +176,40 @@ class StartScriptTests(unittest.TestCase):
         self.assertEqual(self.s.env_value(out, "C2_ALLOW_LAN"), "0")   # LAN kapali kalir
         self.assertNotIn("buraya-guclu", out)
 
+    def test_python_range(self):
+        self.assertTrue(self.s.py_in_range((3, 12)))
+        self.assertTrue(self.s.py_in_range((3, 14)))
+        self.assertFalse(self.s.py_in_range((3, 15)))   # torch'un 3.15 paketi yok
+        self.assertFalse(self.s.py_in_range((3, 9)))
+
+    def test_venv_version_and_resolution(self):
+        import pathlib
+        tmp = pathlib.Path(tempfile.mkdtemp())
+        bad = tmp / "venv"
+        bad.mkdir()
+        (bad / "pyvenv.cfg").write_text("home = x\nversion = 3.15.2\n", encoding="utf-8")
+        self.assertEqual(self.s.venv_version(bad), (3, 15))
+        old = (self.s.ROOT, self.s.VENV, self.s.ARGS, self.s.find_compatible_python)
+        try:
+            self.s.ROOT, self.s.VENV = tmp, tmp / "venv"
+            self.s.ARGS = self.s.parse_args([])
+            self.s.find_compatible_python = lambda: sys.executable
+            interp = self.s.resolve_venv()
+            # Uyumsuz 3.15 venv silinmez; yaninda uyumlu surumle yeni dizin secilir.
+            self.assertEqual(interp, sys.executable)
+            self.assertNotEqual(self.s.VENV, tmp / "venv")
+            self.assertTrue(self.s.VENV.name.startswith("venv3"))
+            self.assertTrue(bad.exists())
+            # Uyumlu bir venv varsa o kullanilir, yeni yorumlayici aranmaz.
+            good = tmp / "venv312"
+            good.mkdir()
+            (good / "pyvenv.cfg").write_text("version = 3.12.4\n", encoding="utf-8")
+            self.s.find_compatible_python = lambda: self.fail("aranmamali")
+            self.assertIsNone(self.s.resolve_venv())
+            self.assertEqual(self.s.VENV, good)
+        finally:
+            self.s.ROOT, self.s.VENV, self.s.ARGS, self.s.find_compatible_python = old
+
     def test_driver_major(self):
         self.assertEqual(self.s.driver_major("572.16"), 572)
         self.assertEqual(self.s.driver_major(""), 0)

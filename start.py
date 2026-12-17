@@ -37,6 +37,8 @@ LOG = ROOT / "start.log"
 STATE = ROOT / ".start_state.json"
 IS_WIN = os.name == "nt"
 MIN_PY = (3, 10)
+MAX_PY = (3, 14)  # PyTorch'un Windows/Linux CUDA tekerlekleri 3.14'e kadar var (3.15'te 'from versions: none'). Torch destegi gelince yukselt.
+PY_PREFERENCE = ("3.12", "3.13", "3.11", "3.14", "3.10")  # en cok test edilenden baslayarak
 TORCH_INDEX_URL = "https://download.pytorch.org/whl/{}"
 # Saglik kontrolunde import edilecek moduller (requirements.txt ile eslesir).
 CORE_MODULES = ["cv2", "ultralytics", "supervision", "torch", "fastapi", "uvicorn", "PIL", "psutil",
@@ -185,6 +187,24 @@ def env_value(text, key, default=None):
     return default
 
 
+def py_in_range(ver):
+    return MIN_PY <= tuple(ver[:2]) <= MAX_PY
+
+
+def venv_version(venv_dir):
+    """venv/pyvenv.cfg'den (major, minor) oku."""
+    try:
+        text = (Path(venv_dir) / "pyvenv.cfg").read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    m = re.search(r"^version(?:_info)?\s*=\s*(\d+)\.(\d+)", text, re.M)
+    return (int(m.group(1)), int(m.group(2))) if m else None
+
+
+def venv_dir_names():
+    return ["venv"] + ["venv" + v.replace(".", "") for v in PY_PREFERENCE]
+
+
 # ----------------------------------------------------------------------------- 1) ortam
 def pkg_manager():
     for name in ("winget", "pacman", "apt-get", "dnf", "brew"):
@@ -204,20 +224,64 @@ def detect_gpu():
     return {"name": parts[0], "driver": parts[1] if len(parts) > 1 else ""}
 
 
+def find_compatible_python():
+    """torch'un destekledigi bir Python yorumlayicisi (yol) ya da None."""
+    cur = sys.version_info[:2]
+    if py_in_range(cur) and sys.prefix == sys.base_prefix:  # baska bir venv'in icinde degiliz
+        return sys.executable
+    for v in PY_PREFERENCE:
+        if IS_WIN:
+            p = run(["py", f"-{v}", "-c", "import sys;print(sys.executable)"], capture=True, timeout=20)
+            out = (p.stdout or "").strip().splitlines()
+            if p.returncode == 0 and out:
+                return out[-1].strip()
+        else:
+            exe = shutil.which(f"python{v}")
+            if exe:
+                return exe
+    return sys.executable if py_in_range(cur) else None
+
+
+def resolve_venv():
+    """Kullanilacak VENV'i belirle. Uyumsuz Python'la (orn. 3.15) acilmis venv'i silmeden
+    yanina yenisini acar (venv312 gibi). Donus: venv olusturmak icin yorumlayici ya da None
+    (uyumlu venv zaten var)."""
+    global VENV
+    for n in venv_dir_names():
+        d = ROOT / n
+        ver = venv_version(d) if (d / "pyvenv.cfg").exists() else None
+        if ver and py_in_range(ver):
+            VENV = d
+            return None
+    interp = find_compatible_python()
+    if not interp:
+        cur = platform.python_version()
+        say("warn", f"Python {cur} torch icin uygun degil (desteklenen: {MIN_PY[0]}.{MIN_PY[1]}-{MAX_PY[0]}.{MAX_PY[1]}).")
+        if IS_WIN and pkg_manager() == "winget":
+            say("info", "Python 3.12 winget ile kuruluyor...")
+            run(["winget", "install", "-e", "--id", PKG["winget"]["python"][0],
+                 "--accept-package-agreements", "--accept-source-agreements"])
+            if not can_change():
+                say("info", "Kuru calisma/denetim: Python kurulduktan sonra devam edilir.")
+                raise SystemExit(0)
+            interp = find_compatible_python()
+        if not interp:
+            say("err", "Uyumlu Python bulunamadi. Python 3.12 veya 3.13 kur (https://www.python.org/downloads/) ve tekrar calistir.")
+            if IS_WIN:
+                say("info", "Kurduysan yeni bir terminal ac; 'py -3.12 start.py' ile calistir.")
+            raise SystemExit(1)
+    p = run([interp, "-c", "import sys;print('%d.%d' % sys.version_info[:2])"], capture=True, timeout=20)
+    ver = (p.stdout or "").strip().replace(".", "") or "312"
+    VENV = ROOT / "venv" if not (ROOT / "venv").exists() else ROOT / f"venv{ver}"
+    return interp
+
+
 def step_preflight():
     quiet = bool(os.environ.get("OMNIVISION_BOOTSTRAPPED"))  # venv'de yeniden baslayinca ayni ozeti tekrarlama
     if not quiet:
         say("step", f"[1/8] Ortam: {platform.system()} {platform.machine()}, Python {platform.python_version()}")
-    if sys.version_info < MIN_PY:
-        say("err", f"Python {MIN_PY[0]}.{MIN_PY[1]}+ gerekli (sende {platform.python_version()}).")
-        pm = pkg_manager()
-        if pm == "winget" and can_change():
-            say("info", "Python 3.12 winget ile kuruluyor; bitince yeni bir terminal acip start.py'yi tekrar calistir.")
-            run(["winget", "install", "-e", "--id", PKG["winget"]["python"][0],
-                 "--accept-package-agreements", "--accept-source-agreements"])
-        else:
-            say("info", "Python 3.12 veya 3.13 kur: https://www.python.org/downloads/")
-        raise SystemExit(1)
+    if not quiet and not py_in_range(sys.version_info[:2]):
+        say("warn", f"Python {platform.python_version()} torch icin uygun degil (desteklenen {MIN_PY[0]}.{MIN_PY[1]}-{MAX_PY[0]}.{MAX_PY[1]}): uyumlu surum aranacak/kurulacak.")
     gpu = detect_gpu()
     idx, why = pick_torch_index(platform.system(), platform.machine(), gpu, ARGS.torch_index)
     if not quiet:
@@ -294,23 +358,24 @@ def step_system_packages():
 
 
 # ----------------------------------------------------------------------------- 3) venv
-def step_venv():
+def step_venv(interp=None):
     """True: venv icinde devam edilebilir (normalde yeniden baslatir, donmez)."""
-    say("step", "[3/8] venv")
+    say("step", f"[3/8] venv ({VENV.name})")
     if not venv_python().exists():
         say("info", f"olusturuluyor: {VENV}")
         if can_change() or ARGS.dry_run:
-            p = run([sys.executable, "-m", "venv", VENV])
+            py = interp or sys.executable
+            p = run([py, "-m", "venv", VENV])
             if p.returncode != 0 and not IS_WIN:
                 say("warn", "venv modulu eksik olabilir, kuruluyor...")
                 sys_install(["venv"])
-                p = run([sys.executable, "-m", "venv", VENV])
+                p = run([py, "-m", "venv", VENV])
             if p.returncode != 0:
                 raise SystemExit("[X]  venv olusturulamadi (ayrinti: start.log)")
     else:
         say("ok", "venv hazir")
     if not venv_python().exists():
-        say("info", "venv henuz yok: venv icindeki adimlar (torch, paketler, model, test) bu kipte atlandi.")
+        say("info", "venv henuz yok: sonraki adimlar venv olusunca yapilir: torch, paketler, model, .env, web, saglik kontrolu, baslatma.")
         return False
     args = [str(venv_python()), str(Path(__file__).resolve())] + sys.argv[1:]
     env = dict(os.environ, OMNIVISION_BOOTSTRAPPED="1")
@@ -386,7 +451,7 @@ def step_packages():
         run([venv_python(), "-m", "pip", "install", "--upgrade", "pip"])
         if run([venv_python(), "-m", "pip", "install", "-r", req_file]).returncode != 0:
             raise SystemExit("[X]  Paket kurulumu basarisiz (ayrinti yukarida / start.log).")
-        say("ok", "Paketler kuruldu")
+        say("ok" if can_change() else "info", "Paketler kuruldu" if can_change() else "(dry-run) paketler kurulacak")
         if can_change():
             state["req_key"] = key
             save_state(state)
@@ -401,6 +466,10 @@ def ensure_pyaudio():
         say("warn", "PyAudio yok (sesli komut calismaz)")
         return
     pip = [venv_python(), "-m", "pip", "install", "PyAudio"]
+    if ARGS.dry_run:
+        run(pip)
+        say("info", "(dry-run) PyAudio kurulmayi denenecek")
+        return
     if run(pip).returncode != 0 and not IS_WIN:
         say("info", "PortAudio kuruluyor, PyAudio tekrar denenecek...")
         if sys_install(["portaudio"]):
@@ -486,6 +555,8 @@ def step_health():
         return problems
     if imports_ok():
         say("ok", "Tum moduller yuklenebiliyor")
+    elif not can_change():
+        say("warn", "Bazi moduller henuz yok (kuru calisma/denetim: kurulumdan sonra tamamlanir)")
     else:
         say("err", "Bazi moduller yuklenemiyor (python start.py --reinstall dene)")
         problems.append("import")
@@ -545,10 +616,11 @@ def main():
         say("step", f"OmniVision baslatici{mode}")
 
     gpu, idx = step_preflight()
+    interp = resolve_venv()
     if not in_venv():
         if not os.environ.get("OMNIVISION_BOOTSTRAPPED"):
             step_system_packages()
-        if not step_venv():
+        if not step_venv(interp):
             say("info", "Bitti (kuru calisma/denetim kipi).")
             return 0
     step_torch(idx, gpu)
