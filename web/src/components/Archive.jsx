@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'preact/hooks';
 import { getLogs, getSummary, wipeAll } from '../api';
-import { ConfirmDialog } from './Feedback';
+import { ConfirmDialog, ClipModal } from './Feedback';
 
 const FILTERS = [['', 'Tümü'], ['ALARM', 'Alarm'], ['ANOMALY', 'Anomali'], ['STANDARD', 'Standart']];
 const PAGE = 50;
@@ -13,6 +13,7 @@ export function Archive({ push }) {
   const [more, setMore] = useState(false);
   const [loading, setLoading] = useState(false);
   const [confirmWipe, setConfirmWipe] = useState(false);
+  const [clip, setClip] = useState(null);
 
   const query = kind || q;
   const load = async (reset) => {
@@ -67,6 +68,7 @@ export function Archive({ push }) {
         {rows.length === 0 && !loading && <p class="note">Kayıt yok.</p>}
         {rows.map(r => {
           const fname = r.image_path ? String(r.image_path).split(/[/\\]/).pop() : '';
+          const cname = r.clip_ready && r.clip_path ? String(r.clip_path).split(/[/\\]/).pop() : '';
           return (
             <article class={`log ${r.event_type.toLowerCase()}`} key={r.id}>
               <span data-l="Zaman">{r.timestamp}</span>
@@ -75,13 +77,17 @@ export function Archive({ push }) {
               <span data-l="Tür"><i class={`badge ${r.event_type.toLowerCase()}`}>{r.event_type}</i></span>
               <span data-l="Süre">{r.duration_sec}s</span>
               <span data-l="Güven">%{Math.round(r.confidence * 100)}</span>
-              <span data-l="Kanıt">{fname ? <a class="btn small" href={`/evidence_captures/${fname}`} target="_blank" rel="noopener">Gör</a> : '—'}</span>
+              <span data-l="Kanıt" class="evid">
+                {fname ? <a class="btn small" href={`/evidence_captures/${fname}`} target="_blank" rel="noopener">Foto</a> : '—'}
+                {cname && <button class="btn small primary" onClick={() => setClip(cname)}>Klip</button>}
+              </span>
             </article>
           );
         })}
         {more && <button class="btn block" disabled={loading} onClick={() => load(false)}>{loading ? 'Yükleniyor…' : 'Daha fazla'}</button>}
       </section>
 
+      {clip && <ClipModal name={clip} onClose={() => setClip(null)} />}
       {confirmWipe && (
         <ConfirmDialog title="Tüm kayıtlar silinsin mi?"
           text="İstihbarat logları ve ALARM kanıt görselleri kalıcı olarak silinir. Bu işlem geri alınamaz."

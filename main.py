@@ -7,6 +7,8 @@ import os
 from omni_engine import OmniEngine
 from omni_detector import OmniDetector
 from omni_pipeline import InferencePipeline
+from omni_recorder import ClipRecorder
+from omni_notify import TelegramNotifier, AlarmGate
 from perf import StageProfiler
 from omni_ui import TacticalUI
 from omni_database import OmniDatabase
@@ -41,7 +43,7 @@ def run_web_server():
     uvicorn.run(tactical_web_dashboard.app, host=host, port=port, log_level="warning")
 
 # OPTİMİZASYON: Görüntü Kaydetme İşlemini Ana Döngüden Koparan Gölge Fonksiyon
-def save_evidence_async(img_path, frame_copy):
+def save_evidence_async(img_path, frame_copy, on_saved=None):
     try:
         d = os.path.dirname(img_path)
         if d and not os.path.exists(d):
@@ -49,6 +51,12 @@ def save_evidence_async(img_path, frame_copy):
         cv2.imwrite(img_path, frame_copy)
     except Exception as e:
         logger.warning(f"Kanit yazilamadi ({img_path}): {e}")
+        return
+    if on_saved:  # foto diske yazildiktan sonra (Telegram'a gonderim)
+        try:
+            on_saved()
+        except Exception:
+            pass
 
 def main():
     print(f"[+] OmniVision V{SystemState.VERSION} Başlatılıyor (Voice C2 Devrede)...")
@@ -129,6 +137,13 @@ def main():
     # Cikarim ayri thread'de: goruntu/HUD cikarimi beklemez. OMNIVISION_SYNC=1 eski senkron davranisi geri getirir.
     pipeline = None if os.getenv("OMNIVISION_SYNC", "0") == "1" else InferencePipeline(detector)
     prof = StageProfiler(os.getenv("OMNIVISION_PROFILE", "0") == "1")
+    # Alarm olay klibi (ffmpeg) + Telegram bildirimi. Ikisi de yoksa/ayarsizsa sessizce devre disi kalir.
+    recorder = ClipRecorder(SystemState.CLIP_PRE_SEC, SystemState.CLIP_POST_SEC, SystemState.CLIP_FPS, SystemState.CLIP_WIDTH)
+    notifier = TelegramNotifier()
+    alarm_gate = AlarmGate(SystemState.NOTIFY_MIN_GAP_SEC)
+    tactical_web_dashboard.set_notifier(notifier, recorder)
+    logger.info("[*] Telegram bildirimi: " + ("hazir" if notifier.configured else "ayarsiz (.env: TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID)")
+                + " | olay klibi: " + ("acik" if recorder.enabled else "kapali (ffmpeg yok)"))
     
     try:
         while True:
@@ -199,6 +214,7 @@ def main():
                     processed_frame, threats = detector.process(frame)
                     inference_ms = (time.perf_counter() - t0) * 1000
                 last_fid, last_processed, last_inference_ms = fid, processed_frame, inference_ms
+                recorder.push(processed_frame)  # klip halka tamponu (kutulu kare, HUD paneli yok)
                 if last_new_time is not None and now > last_new_time:
                     inst = 1.0 / (now - last_new_time)
                     fps_ema = inst if fps_ema == 0.0 else 0.85 * fps_ema + 0.15 * inst
@@ -260,20 +276,32 @@ def main():
                         img_filename = f"ALARM_obj{obj_id}_{timestamp_str}.jpg"
                         img_path = os.path.join(SystemState.EVIDENCE_DIR, img_filename)
                         # Queue doluysa orphan JPG birakma: once DB'ye sor, kabul edilirse yaz.
+                        clip_path = img_path[:-4] + ".mp4" if recorder.enabled else ""
                         accepted = db.log_threat(
                             object_id=obj_id, label=t['label'], event_type=e_type,
                             duration_sec=t['duration_sec'], confidence=t['confidence'],
-                            bbox=t['bbox'], image_path=img_path, session=SystemState.TRACK_SESSION
+                            bbox=t['bbox'], image_path=img_path, session=SystemState.TRACK_SESSION,
+                            clip_path=clip_path
                         )
                         if accepted:
                             prev_snap = curr_time
                             SystemState.ALARM_EVENT_COUNT += 1
                             SystemState.LAST_ALARM = {"ts": curr_time, "label": t['label'],
                                                       "image": img_filename, "id": obj_id}
+                            caption = (f"🚨 ALARM — {t['label']} #{obj_id}\n{time.strftime('%d.%m.%Y %H:%M:%S')}\n"
+                                       f"Kaynak: {engine.get_source_label()}")
+                            # Telegram: genel bekleme (spam onleme). Kayit ve klip yine HER alarm icin tutulur.
+                            notify_now = notifier.active and alarm_gate.allow()
                             try:
-                                threading.Thread(target=save_evidence_async, args=(img_path, final_frame.copy()), daemon=True).start()
+                                threading.Thread(
+                                    target=save_evidence_async,
+                                    args=(img_path, final_frame.copy(),
+                                          (lambda p=img_path, c=caption: notifier.send_photo(p, c)) if notify_now else None),
+                                    daemon=True).start()
                             except Exception:
                                 pass
+                            if clip_path:  # alarmdan once/sonra birkac sn; hazir olunca (bildirim aciksa) Telegram'a video
+                                recorder.trigger(clip_path, on_done=(lambda p, c=caption: notifier.send_video(p, c + "\n(klip)") if p else None) if notify_now else None)
                         else:
                             img_path = ""
                         last_log_state[obj_id] = {"time": curr_time, "type": e_type, "snap": prev_snap}
@@ -369,6 +397,8 @@ def main():
     finally:
         if pipeline is not None:
             pipeline.stop()
+        recorder.stop()
+        notifier.stop()
         # Tk servis thread'ini once graceful kapat (daemon abort -> Tcl_AsyncDelete olmasin).
         try:
             tk_policy.shutdown(timeout=3.0)

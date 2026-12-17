@@ -7,6 +7,7 @@ saf mantik testleri (kaynak dogrulama, DB) her ortamda calisir.
 """
 import importlib.util
 import os
+from shutil import which as shutil_which
 import sqlite3
 import sys
 import tempfile
@@ -15,6 +16,8 @@ import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
+
+HAS_CV2 = importlib.util.find_spec("cv2") is not None   # stub eklenmeden ONCE olc
 
 # cv2 / dotenv kurulu degilse bos modullerle ice aktarimi mumkun kil (saf mantik testleri icin).
 if importlib.util.find_spec("cv2") is None:
@@ -125,6 +128,43 @@ class DashboardTests(unittest.TestCase):
         r = self.client.get("/", auth=self.auth)
         self.assertEqual(r.status_code, 200)
         self.assertIn("text/html", r.headers["content-type"])
+
+    def test_notify_state_never_exposes_token_and_test_endpoint_works(self):
+        import tactical_web_dashboard as dash
+        import types as _t
+        self.SS.TELEGRAM_BOT_TOKEN = "TOPSECRET"
+        fake = _t.SimpleNamespace(configured=True, sent=3, test=lambda: (True, "ok"))
+        dash.set_notifier(fake, _t.SimpleNamespace(enabled=True))
+        try:
+            r = self.client.get("/api/state", auth=self.auth)
+            self.assertNotIn("TOPSECRET", r.text)
+            j = r.json()
+            self.assertTrue(j["notify"]["configured"])
+            self.assertEqual(j["notify"]["sent"], 3)
+            self.assertTrue(j["clip"]["enabled"])
+            self.assertEqual(self.client.post("/api/notify/test", auth=self.auth).json(), {"ok": True, "detail": "ok"})
+            self.assertEqual(self.client.post("/api/notify/test").status_code, 401)
+            flip = self.client.post("/api/command", auth=self.auth, json={"action": "toggle_notify"})
+            self.assertEqual(flip.status_code, 200)
+            self.client.post("/api/command", auth=self.auth, json={"action": "toggle_notify"})
+        finally:
+            dash.set_notifier(None, None)
+            self.SS.TELEGRAM_BOT_TOKEN = ""
+
+    def test_clip_is_served_with_range_support(self):
+        os.makedirs(self.SS.EVIDENCE_DIR, exist_ok=True)
+        p = os.path.join(self.SS.EVIDENCE_DIR, "ALARM_unittest.mp4")
+        with open(p, "wb") as fh:
+            fh.write(b"0123456789" * 100)
+        try:
+            self.assertEqual(self.client.get("/evidence_captures/ALARM_unittest.mp4").status_code, 401)
+            full = self.client.get("/evidence_captures/ALARM_unittest.mp4", auth=self.auth)
+            self.assertEqual(full.status_code, 200)
+            part = self.client.get("/evidence_captures/ALARM_unittest.mp4", auth=self.auth, headers={"Range": "bytes=0-9"})
+            self.assertEqual(part.status_code, 206)             # tarayicida ileri/geri sarma icin sart
+            self.assertEqual(part.content, b"0123456789")
+        finally:
+            os.remove(p)
 
     def test_set_source_rejects_bad_source(self):
         import tactical_web_dashboard as dash
@@ -320,6 +360,194 @@ class ProfilerAndFormatTests(unittest.TestCase):
         self.assertNotIn("av01", omni_engine.YT_DOWNLOAD_FORMAT)
         with open(os.path.join(ROOT, "omni_engine.py"), encoding="utf-8") as fh:
             self.assertIn('_h264.mp4', fh.read())   # eski AV1/4K onbellek dosyalari kullanilmasin
+
+
+class FakeTelegram:
+    """Yerel sahte Telegram API: istekleri kaydeder, siradaki yaniti doner."""
+
+    def __init__(self, replies=None):
+        import http.server
+        import json
+        import threading
+        self.requests, self.replies = [], list(replies or [])
+        outer = self
+
+        class H(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def do_POST(self):
+                body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
+                outer.requests.append((self.path, self.headers.get("Content-Type", ""), body))
+                code, payload = outer.replies.pop(0) if outer.replies else (200, {"ok": True})
+                data = json.dumps(payload).encode()
+                self.send_response(code)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
+        self.url = f"http://127.0.0.1:{self.server.server_address[1]}"
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def close(self):
+        self.server.shutdown()
+
+
+class NotifierTests(unittest.TestCase):
+    def _wait(self, cond, timeout=5.0):
+        import time
+        end = time.time() + timeout
+        while time.time() < end and not cond():
+            time.sleep(0.02)
+        return cond()
+
+    def test_photo_and_video_are_sent_as_multipart(self):
+        import omni_notify
+        from config import SystemState as SS
+        fake = FakeTelegram()
+        SS.NOTIFY_ENABLED = True
+        n = omni_notify.TelegramNotifier("TOKEN123", "42", api_base=fake.url, min_gap=0)
+        d = tempfile.mkdtemp()
+        photo, video = os.path.join(d, "ALARM_obj1.jpg"), os.path.join(d, "ALARM_obj1.mp4")
+        open(photo, "wb").write(b"\xff\xd8JPEG")
+        open(video, "wb").write(b"MP4DATA")
+        try:
+            self.assertTrue(n.send_photo(photo, "ALARM PERSON"))
+            self.assertTrue(n.send_video(video, "klip"))
+            self.assertTrue(self._wait(lambda: len(fake.requests) == 2))
+            (p1, c1, b1), (p2, c2, b2) = fake.requests
+            self.assertEqual(p1, "/botTOKEN123/sendPhoto")
+            self.assertEqual(p2, "/botTOKEN123/sendVideo")
+            self.assertIn("multipart/form-data", c1)
+            self.assertIn(b'name="chat_id"\r\n\r\n42', b1)
+            self.assertIn(b'name="photo"; filename="ALARM_obj1.jpg"', b1)
+            self.assertIn(b"JPEG", b1)
+            self.assertIn(b'name="video"; filename="ALARM_obj1.mp4"', b2)
+            self.assertIn(b"supports_streaming", b2)
+            self.assertEqual(n.sent, 2)
+        finally:
+            n.stop()
+            fake.close()
+
+    def test_retries_on_429_then_succeeds_and_fatal_error_is_not_retried(self):
+        import omni_notify
+        from config import SystemState as SS
+        SS.NOTIFY_ENABLED = True
+        fake = FakeTelegram([(429, {"ok": False, "description": "Too Many Requests", "parameters": {"retry_after": 0}}),
+                             (200, {"ok": True}),
+                             (401, {"ok": False, "description": "Unauthorized"})])
+        n = omni_notify.TelegramNotifier("TOK", "1", api_base=fake.url, min_gap=0, backoff=0.01)
+        try:
+            n.send_text("a")
+            self.assertTrue(self._wait(lambda: n.sent == 1))
+            self.assertEqual(len(fake.requests), 2)          # 429 -> yeniden denendi -> basarili
+            n.send_text("b")
+            self.assertTrue(self._wait(lambda: SS.NOTIFY_LAST_ERROR != ""))
+            self.assertEqual(len(fake.requests), 3)          # 401: yeniden denenmez
+            self.assertIn("Unauthorized", SS.NOTIFY_LAST_ERROR)
+            self.assertNotIn("TOK", SS.NOTIFY_LAST_ERROR)
+        finally:
+            SS.NOTIFY_LAST_ERROR = ""
+            n.stop()
+            fake.close()
+
+    def test_alarm_gate_limits_bursts(self):
+        from omni_notify import AlarmGate
+        t = [100.0]
+        g = AlarmGate(10, clock=lambda: t[0])
+        self.assertTrue(g.allow())          # ilk alarm gider
+        t[0] += 3
+        self.assertFalse(g.allow())         # 3 sn sonra: ayni patlama, atla
+        self.assertFalse(g.allow())
+        t[0] += 8
+        self.assertTrue(g.allow())          # 11 sn sonra yine gider
+
+    def test_token_never_leaks_in_network_errors_and_inactive_does_not_send(self):
+        import omni_notify
+        from config import SystemState as SS
+        SS.NOTIFY_ENABLED = True
+        n = omni_notify.TelegramNotifier("SECRETTOKEN", "1", api_base="http://127.0.0.1:1", min_gap=0, retries=1)
+        try:
+            ok, detail = n.test()
+            self.assertFalse(ok)
+            self.assertNotIn("SECRETTOKEN", detail)
+            SS.NOTIFY_ENABLED = False
+            self.assertFalse(n.send_text("x"))               # panelden kapatilinca kuyruga girmez
+        finally:
+            SS.NOTIFY_ENABLED = True
+            n.stop()
+        unconfigured = omni_notify.TelegramNotifier("", "", min_gap=0)
+        try:
+            self.assertFalse(unconfigured.configured)
+            self.assertFalse(unconfigured.send_text("x"))
+            self.assertFalse(unconfigured.test()[0])
+        finally:
+            unconfigured.stop()
+
+
+@unittest.skipUnless(shutil_which("ffmpeg") and HAS_CV2, "ffmpeg/cv2 yok")
+class RecorderTests(unittest.TestCase):
+    def test_clip_contains_frames_before_and_after_trigger(self):
+        import time
+        import numpy as np
+        import cv2
+        from omni_recorder import ClipRecorder
+        rec = ClipRecorder(pre_sec=1.0, post_sec=1.0, fps=10, width=320)
+        out = os.path.join(tempfile.mkdtemp(), "ALARM_obj1.mp4")
+        done = []
+        try:
+            def feed(seconds):
+                end = time.time() + seconds
+                while time.time() < end:
+                    rec.push(np.full((180, 320, 3), int((time.time() * 50) % 255), np.uint8))
+                    time.sleep(0.03)
+            feed(1.2)                                         # onceki saniyeler tampona girer
+            self.assertTrue(rec.trigger(out, on_done=done.append))
+            feed(1.6)                                         # sonraki saniyeler
+            end = time.time() + 15
+            while not done and time.time() < end:
+                time.sleep(0.1)
+            self.assertEqual(done, [out])
+            cap = cv2.VideoCapture(out)
+            n = 0
+            while cap.read()[0]:
+                n += 1
+            cap.release()
+            self.assertGreaterEqual(n, 14)                    # ~1 sn once + 1 sn sonra @10 fps
+        finally:
+            rec.stop()
+
+    def test_recorder_disabled_without_ffmpeg(self):
+        from omni_recorder import ClipRecorder
+        rec = ClipRecorder(ffmpeg="")
+        rec.ffmpeg, rec.enabled = None, False
+        called = []
+        self.assertFalse(rec.trigger("x.mp4", on_done=called.append))
+        self.assertEqual(called, [None])                      # on_done(None): bildirim klipsiz de calisir
+
+
+class ClipDatabaseTests(unittest.TestCase):
+    def test_clip_path_roundtrip_and_purge_removes_files(self):
+        import omni_database
+        d = tempfile.mkdtemp()
+        img, clip = os.path.join(d, "a.jpg"), os.path.join(d, "a.mp4")
+        for pth, data in ((img, b"x"), (clip, b"y")):
+            with open(pth, "wb") as fh:
+                fh.write(data)
+        db = omni_database.OmniDatabase(os.path.join(d, "t.db"))
+        db.log_threat(1, "PERSON", "ALARM", 1, 0.9, [0, 0, 1, 1], img, session=1, clip_path=clip)
+        db.stop()
+        conn = sqlite3.connect(os.path.join(d, "t.db"))
+        self.assertEqual(conn.execute("SELECT clip_path FROM threat_logs").fetchone()[0], clip)
+        conn.execute("UPDATE threat_logs SET timestamp='2000-01-01 00:00:00'")
+        conn.commit()
+        conn.close()
+        db2 = omni_database.OmniDatabase(os.path.join(d, "t.db"))   # acilista eski kayitlari/dosyalari siler
+        db2.stop()
+        self.assertFalse(os.path.exists(img))
+        self.assertFalse(os.path.exists(clip))
 
 
 class ThemeSyncTests(unittest.TestCase):

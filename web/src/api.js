@@ -29,3 +29,4 @@ export const getSummary = () => api('/api/summary');
 export const getLogs = (q, limit, offset) =>
   api(`/api/logs?q=${encodeURIComponent(q || '')}&limit=${limit}&offset=${offset}`);
 export const wipeAll = () => api('/api/wipe', { method: 'DELETE' });
+export const notifyTest = () => api('/api/notify/test', { method: 'POST' });

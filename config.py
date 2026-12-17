@@ -98,6 +98,18 @@ class SystemState:
     # Kaynak kareleri bu genisligi asarsa girisde kucultulur (0 = kapali). Model 640'a olcekler, dogruluk ayni.
     MAX_FRAME_WIDTH = int(os.getenv("MAX_FRAME_WIDTH", "1280") or 0)
 
+    # Telegram bildirimi + olay klibi. TOKEN gizlidir: log'a, API'ye, panele ASLA yazilmaz.
+    TELEGRAM_BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
+    TELEGRAM_CHAT_ID = os.getenv("TELEGRAM_CHAT_ID", "").strip()
+    TELEGRAM_API_BASE = os.getenv("TELEGRAM_API_BASE", "https://api.telegram.org").strip()  # testlerde yerel sahte sunucu
+    NOTIFY_MIN_GAP_SEC = float(os.getenv("NOTIFY_MIN_GAP_SEC", "10") or 10)  # alarm bildirimleri arasi en az sure
+    NOTIFY_ENABLED = True          # panelden acilip kapatilir (token yoksa etkisiz)
+    CLIP_PRE_SEC = float(os.getenv("CLIP_PRE_SEC", "5") or 5)    # alarmdan ONCE kaydedilen sure
+    CLIP_POST_SEC = float(os.getenv("CLIP_POST_SEC", "5") or 5)  # alarmdan SONRA kaydedilen sure
+    CLIP_FPS = float(os.getenv("CLIP_FPS", "15") or 15)
+    CLIP_WIDTH = int(os.getenv("CLIP_WIDTH", "960") or 960)
+    NOTIFY_LAST_ERROR = ""         # son gonderim hatasi (token icermez)
+
     # Polygon Zone (Sanal Çit) Yapılandırması
     # Not: koordinatlar 1280x720 referans cerceveye gore olceklenir
     # (detector giris cozunurlugu degisse bile oran korunur).

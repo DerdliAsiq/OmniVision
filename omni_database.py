@@ -69,10 +69,11 @@ class OmniDatabase:
                     x_center INTEGER,
                     y_center INTEGER,
                     image_path TEXT,
-                    session INTEGER
+                    session INTEGER,
+                    clip_path TEXT
                 )
             ''')
-            for col, typ in (("image_path", "TEXT"), ("session", "INTEGER")):
+            for col, typ in (("image_path", "TEXT"), ("session", "INTEGER"), ("clip_path", "TEXT")):
                 try:
                     cursor.execute(f"ALTER TABLE threat_logs ADD COLUMN {col} {typ}")
                 except sqlite3.OperationalError:
@@ -90,16 +91,16 @@ class OmniDatabase:
             cursor = conn.cursor()
             cutoff_date = (datetime.now() - timedelta(days=SystemState.LOG_RETENTION_DAYS)).strftime("%Y-%m-%d %H:%M:%S")
             
-            cursor.execute("SELECT image_path FROM threat_logs WHERE timestamp < ?", (cutoff_date,))
+            cursor.execute("SELECT image_path, clip_path FROM threat_logs WHERE timestamp < ?", (cutoff_date,))
             old_records = cursor.fetchall()
             
             for row in old_records:
-                img_path = row[0]
-                if img_path and os.path.exists(img_path):
-                    try:
-                        os.remove(img_path)
-                    except OSError:
-                        pass # Klasör kitlenmesi veya dosyanın açık olması durumunda thread'i çökertme
+                for f in row:  # kanit fotografi + olay klibi
+                    if f and os.path.exists(f):
+                        try:
+                            os.remove(f)
+                        except OSError:
+                            pass # Klasör kitlenmesi veya dosyanın açık olması durumunda thread'i çökertme
                         
             cursor.execute("DELETE FROM threat_logs WHERE timestamp < ?", (cutoff_date,))
             deleted_count = cursor.rowcount
@@ -111,7 +112,7 @@ class OmniDatabase:
         except Exception as e:
             logger.error(f"[X] Otonom imha hatası: {e}")
 
-    def log_threat(self, object_id, label, event_type, duration_sec, confidence, bbox, image_path="", session=None):
+    def log_threat(self, object_id, label, event_type, duration_sec, confidence, bbox, image_path="", session=None, clip_path=""):
         try:
             x_center = int((float(bbox[0]) + float(bbox[2])) / 2)
             y_center = int((float(bbox[1]) + float(bbox[3])) / 2)
@@ -120,7 +121,7 @@ class OmniDatabase:
             return False
         timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         
-        payload = (timestamp, object_id, label, event_type, duration_sec, float(confidence), x_center, y_center, image_path, session)
+        payload = (timestamp, object_id, label, event_type, duration_sec, float(confidence), x_center, y_center, image_path, session, clip_path)
         try:
             # Queue doluysa eski veriyi zorlama, yenisini fırlat geç (Performans önceliği)
             self.log_queue.put_nowait(payload)
@@ -143,8 +144,8 @@ class OmniDatabase:
             try:
                 data = self.log_queue.get(timeout=1)
                 cursor.execute('''
-                    INSERT INTO threat_logs (timestamp, object_id, label, event_type, duration_sec, confidence, x_center, y_center, image_path, session)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    INSERT INTO threat_logs (timestamp, object_id, label, event_type, duration_sec, confidence, x_center, y_center, image_path, session, clip_path)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ''', data)
                 conn.commit()
                 self.log_queue.task_done()

@@ -149,6 +149,9 @@ Copy `.env.example` to `.env`:
 | `LIDAR_PORT` / `LIDAR_BAUD` | `auto` / `115200` | Force e.g. `COM4` or `/dev/ttyUSB0`. |
 | `PROCESS_INTERVAL` | `3` | Inference spacing in source frames (1 = every frame). Inference runs in its own thread, so display FPS no longer depends on it. |
 | `MAX_FRAME_WIDTH` | `1280` | Wider frames (1080p/4K) are downscaled once on read; the model resizes to 640 anyway. `0` disables. |
+| `TELEGRAM_BOT_TOKEN` / `TELEGRAM_CHAT_ID` | empty | Telegram alarm notifications (photo, then a clip). Create a bot with @BotFather; leave empty to disable. Secret: never commit `.env`. |
+| `CLIP_PRE_SEC` / `CLIP_POST_SEC` | `5` / `5` | Seconds of video kept before/after an alarm (needs `ffmpeg`). |
+| `NOTIFY_MIN_GAP_SEC` | `10` | Minimum gap between Telegram alarm notifications (all alarms are still recorded). |
 | `OMNIVISION_PROFILE` | `0` | `1` logs per-stage timings (draw/HUD/web/imshow) and inference rate every 5 s. |
 | `OMNIVISION_SYNC` | `0` | `1` runs inference inside the display loop (old behaviour, for comparison). |
 | `OMNIVISION_TK` | `1` | `0` disables Tk menus. |

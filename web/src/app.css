@@ -141,6 +141,10 @@ button, input { font: inherit; color: inherit; }
 .log.anomaly { border-left: 3px solid var(--warning); }
 .log .badge { margin: 0; }
 
+.modal.clip { max-width: min(960px, 96vw); width: 100%; }
+.modal.clip video { width: 100%; max-height: 70vh; background: #000; border-radius: 6px; }
+.evid { display: flex; gap: 6px; flex-wrap: wrap; }
+
 .mobile-bar { display: none; }
 
 /* --- Dar ekran --- */

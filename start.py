@@ -48,11 +48,11 @@ SKIP_IN_REQ = {"torch", "torchvision", "pyaudio"}
 
 # Mantiksal paket adi -> paket yoneticisine gore gercek adlar.
 PKG = {
-    "pacman": {"tk": ["tk"], "node": ["nodejs", "npm"], "portaudio": ["portaudio"], "venv": []},
-    "apt-get": {"tk": ["python3-tk"], "node": ["nodejs", "npm"], "portaudio": ["portaudio19-dev"], "venv": ["python3-venv"]},
-    "dnf": {"tk": ["python3-tkinter"], "node": ["nodejs", "npm"], "portaudio": ["portaudio-devel"], "venv": []},
-    "brew": {"tk": ["python-tk"], "node": ["node"], "portaudio": ["portaudio"], "venv": []},
-    "winget": {"node": ["OpenJS.NodeJS.LTS"], "python": ["Python.Python.3.12"]},
+    "pacman": {"tk": ["tk"], "node": ["nodejs", "npm"], "portaudio": ["portaudio"], "venv": [], "ffmpeg": ["ffmpeg"]},
+    "apt-get": {"tk": ["python3-tk"], "node": ["nodejs", "npm"], "portaudio": ["portaudio19-dev"], "venv": ["python3-venv"], "ffmpeg": ["ffmpeg"]},
+    "dnf": {"tk": ["python3-tkinter"], "node": ["nodejs", "npm"], "portaudio": ["portaudio-devel"], "venv": [], "ffmpeg": ["ffmpeg-free"]},
+    "brew": {"tk": ["python-tk"], "node": ["node"], "portaudio": ["portaudio"], "venv": [], "ffmpeg": ["ffmpeg"]},
+    "winget": {"node": ["OpenJS.NodeJS.LTS"], "python": ["Python.Python.3.12"], "ffmpeg": ["Gyan.FFmpeg"]},
 }
 
 ARGS = None  # main() doldurur
@@ -313,9 +313,11 @@ def sys_install(names):
                 p = run(["winget", "install", "-e", "--id", pkg,
                          "--accept-package-agreements", "--accept-source-agreements"])
                 ok = ok and p.returncode in (0, 1)  # 1: zaten kurulu olabilir
-        node_dir = Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "nodejs"
-        if node_dir.exists():  # PATH bu surecte guncellenmez
-            os.environ["PATH"] = str(node_dir) + os.pathsep + os.environ.get("PATH", "")
+        # winget kurulumlari PATH'i bu surecte guncellemez: bilinen dizinleri ekle.
+        for d in (Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "nodejs",
+                  Path(os.environ.get("LOCALAPPDATA", "")) / "Microsoft" / "WinGet" / "Links"):
+            if d.exists():
+                os.environ["PATH"] = str(d) + os.pathsep + os.environ.get("PATH", "")
         return ok
     pkgs = []
     for n in names:
@@ -344,6 +346,8 @@ def step_system_packages():
             say("warn", "tkinter yok: Python'u python.org'dan 'tcl/tk' secenegiyle kur (menuler icin).")
     if not shutil.which("node"):
         missing.append("node")  # YouTube kaynagi (yt-dlp) ve web derlemesi icin
+    if not shutil.which("ffmpeg"):
+        missing.append("ffmpeg")  # olay klibi (H.264) icin
     if not missing:
         say("ok", "Eksik sistem paketi yok")
         return
@@ -576,6 +580,10 @@ def step_health():
     cam_ok = cam.returncode == 0 and "True" in (cam.stdout or "")
     say("ok" if cam_ok else "info", "Kamera 0: " + ("var" if cam_ok else "yok"))
     say("ok" if vids else "info", f"Video_Analiz: {len(vids)} video")
+    say("ok" if shutil.which("ffmpeg") else "warn", "ffmpeg: " + ("var (olay klibi acik)" if shutil.which("ffmpeg") else "yok: olay klibi kaydedilmez (fotograf yine gider)"))
+    env_t = (ROOT / ".env").read_text(encoding="utf-8") if (ROOT / ".env").exists() else ""
+    tg = bool(env_value(env_t, "TELEGRAM_BOT_TOKEN", "")) and bool(env_value(env_t, "TELEGRAM_CHAT_ID", ""))
+    say("ok" if tg else "info", "Telegram: " + ("ayarli" if tg else ".env'de TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID bos: bildirim kapali"))
     if not cam_ok and not vids:
         say("err", "Ne kamera ne video var: Video_Analiz/ klasorune bir .mp4 koy ve tekrar calistir.")
         problems.append("source")

@@ -18,6 +18,20 @@ export function AlarmBanner({ alarm, onClose }) {
   );
 }
 
+export function ClipModal({ name, onClose }) {
+  return (
+    <div class="modal-backdrop" onClick={onClose}>
+      <div class="modal panel clip" role="dialog" aria-modal="true" onClick={e => e.stopPropagation()}>
+        <video src={`/evidence_captures/${name}`} controls autoplay playsinline />
+        <div class="row end">
+          <a class="btn" href={`/evidence_captures/${name}`} download>İndir</a>
+          <button class="btn" onClick={onClose}>Kapat</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export function ConfirmDialog({ title, text, confirmLabel, onConfirm, onCancel }) {
   return (
     <div class="modal-backdrop" onClick={onCancel}>

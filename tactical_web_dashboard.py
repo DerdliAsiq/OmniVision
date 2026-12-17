@@ -71,7 +71,7 @@ async def evidence_file(name: str, credentials: HTTPBasicCredentials = Depends(v
     base = Path(SystemState.EVIDENCE_DIR).resolve()
     p = (base / name).resolve()
     # Yol gecisini engelle: dosya dogrudan kanit klasorunde olmali.
-    if p.parent != base or not p.is_file() or p.suffix.lower() not in (".jpg", ".jpeg", ".png"):
+    if p.parent != base or not p.is_file() or p.suffix.lower() not in (".jpg", ".jpeg", ".png", ".mp4"):
         raise HTTPException(status_code=404, detail="Kanit bulunamadi")
     return FileResponse(p)
 
@@ -87,6 +87,16 @@ _enc_lock = threading.Lock()
 # C2 uzerinden kaynak degisimi icin engine/detector referansi (main.py set eder).
 _engine_ref = None
 _detector_ref = None
+
+_notifier = None
+_recorder = None
+
+
+def set_notifier(notifier=None, recorder=None):
+    """main.py: bildirim ve klip kaydedicisini panele bagla (durum + test dugmesi icin)."""
+    global _notifier, _recorder
+    _notifier, _recorder = notifier, recorder
+
 
 def set_engine_ref(engine=None, detector=None):
     global _engine_ref, _detector_ref
@@ -204,7 +214,7 @@ def system_volume_control(action_type):
 @app.post("/api/command")
 async def execute_command(cmd: CommandData, credentials: HTTPBasicCredentials = Depends(verify_credentials)):
     action = cmd.action
-    allowed = {"toggle_alarm", "toggle_hud", "toggle_track", "toggle_zones", "toggle_lidar", "set_targets", "set_source",
+    allowed = {"toggle_alarm", "toggle_hud", "toggle_track", "toggle_zones", "toggle_lidar", "toggle_notify", "set_targets", "set_source",
                "play_pause", "toggle_pause", "seek_fwd", "seek_back", "seek",
                "vol_up", "vol_down", "vol_mute", "vol_max"}
     if action not in allowed:
@@ -214,6 +224,7 @@ async def execute_command(cmd: CommandData, credentials: HTTPBasicCredentials = 
     elif action == "toggle_track": SystemState.TRACKING_ACTIVE = not SystemState.TRACKING_ACTIVE
     elif action == "toggle_zones": SystemState.POLYGON_ZONES_ACTIVE = not SystemState.POLYGON_ZONES_ACTIVE
     elif action == "toggle_lidar": SystemState.LIDAR_ACTIVE = not SystemState.LIDAR_ACTIVE
+    elif action == "toggle_notify": SystemState.NOTIFY_ENABLED = not SystemState.NOTIFY_ENABLED
     elif action == "set_targets" and cmd.payload is not None:
         try:
             ids = [int(i) for i in cmd.payload]
@@ -362,6 +373,10 @@ def _state_payload():
             "pos": float(info.get("pos", getattr(SS, "PLAY_POS_SEC", 0.0))),
             "dur": float(info.get("dur", getattr(SS, "PLAY_DUR_SEC", 0.0))),
         },
+        # TOKEN/chat id ASLA donmez: yalniz "ayarli mi" bilgisi.
+        "notify": {"configured": bool(_notifier and _notifier.configured), "enabled": bool(SS.NOTIFY_ENABLED),
+                   "sent": int(getattr(_notifier, "sent", 0) or 0), "last_error": str(getattr(SS, "NOTIFY_LAST_ERROR", "") or "")},
+        "clip": {"enabled": bool(_recorder and _recorder.enabled), "pre": SS.CLIP_PRE_SEC, "post": SS.CLIP_POST_SEC},
         "alarm": {"count": int(getattr(SS, "ALARM_EVENT_COUNT", 0)),
                   "last_ts": float(last.get("ts", 0.0)), "last_label": str(last.get("label", "")),
                   "last_image": str(last.get("image", "")), "last_id": last.get("id")},
@@ -370,6 +385,13 @@ def _state_payload():
 @app.get("/api/state")
 def get_state(credentials: HTTPBasicCredentials = Depends(verify_credentials)):
     return _state_payload()
+
+@app.post("/api/notify/test")
+def notify_test(credentials: HTTPBasicCredentials = Depends(verify_credentials)):
+    if _notifier is None:
+        raise HTTPException(status_code=409, detail="Bildirim servisi henuz hazir degil")
+    ok, detail = _notifier.test()
+    return {"ok": bool(ok), "detail": str(detail)}
 
 @app.get("/api/classes")
 async def get_model_classes(credentials: HTTPBasicCredentials = Depends(verify_credentials)):
@@ -392,6 +414,9 @@ def get_logs(q: str = "", limit: int = 100, offset: int = 0,
             cursor.execute("SELECT * FROM threat_logs ORDER BY id DESC LIMIT ? OFFSET ?", (limit, offset))
         rows = [dict(r) for r in cursor.fetchall()]
         conn.close()
+        for r in rows:  # klip, alarmdan ~post sn sonra yazilir: dosya hazir mi?
+            cp = r.get("clip_path")
+            r["clip_ready"] = bool(cp and os.path.isfile(cp))
         return rows
     except Exception as e:
         logger.warning(f"Log sorgulama hatası: {e}")
@@ -455,7 +480,7 @@ def wipe_database(credentials: HTTPBasicCredentials = Depends(verify_credentials
         if os.path.exists(SystemState.EVIDENCE_DIR):
             for f in os.listdir(SystemState.EVIDENCE_DIR):
                 # Sadece kanit JPG'leri sil, .gitkeep/README gibi dosyalara dokunma.
-                if not f.startswith("ALARM_") or not f.lower().endswith((".jpg", ".jpeg", ".png")):
+                if not f.startswith("ALARM_") or not f.lower().endswith((".jpg", ".jpeg", ".png", ".mp4")):
                     continue
                 try:
                     os.remove(os.path.join(SystemState.EVIDENCE_DIR, f))

@@ -65,7 +65,7 @@ export function App() {
               {offline && <p class="note warn">Sunucu durumu alınamıyor: {error.message}</p>}
               {tab === 'targets' && <TargetsTab state={state} run={run} push={push} />}
               {tab === 'source' && <SourceTab state={state} run={run} push={push} />}
-              {tab === 'system' && <SystemTab state={state} run={run} />}
+              {tab === 'system' && <SystemTab state={state} run={run} push={push} />}
             </div>
           </aside>
         </main>
