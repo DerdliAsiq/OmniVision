@@ -48,7 +48,19 @@ class ValidateSourceTests(unittest.TestCase):
                 self.v(s)
 
 
-class DatabaseTests(unittest.TestCase):
+class _TempCwd(unittest.TestCase):
+    """OmniDatabase, CWD'deki eski 'tactical_vision_v2.db'yi yeni yola kopyalar (geriye uyumluluk):
+    calisan bir uygulama repoda DB biraktiysa testi bozar. Testleri bos bir CWD'de calistir."""
+
+    def setUp(self):
+        self._old_cwd = os.getcwd()
+        os.chdir(tempfile.mkdtemp())
+
+    def tearDown(self):
+        os.chdir(self._old_cwd)
+
+
+class DatabaseTests(_TempCwd):
     def test_stop_drains_queue_and_stores_session(self):
         import omni_database
         path = os.path.join(tempfile.mkdtemp(), "t.db")
@@ -165,6 +177,45 @@ class DashboardTests(unittest.TestCase):
             self.assertEqual(part.content, b"0123456789")
         finally:
             os.remove(p)
+
+    def test_models_endpoint_and_selection_validation(self):
+        import tactical_web_dashboard as dash
+        import types as _t
+        calls = []
+
+        class FakeMgr:
+            def state(self):
+                return {"id": "yolo26x", "label": "YOLO26 XLarge", "loading": None, "error": "", "note": "", "prompts": []}
+
+            def request(self, mid, prompts=None):
+                import models
+                from model_manager import ModelBusy
+                if mid == "busy":
+                    raise ModelBusy("yukleniyor")
+                info = models.get(mid)
+                if info is None:
+                    raise ValueError("Bilinmeyen model")
+                calls.append((mid, prompts))
+                return info
+
+        dash.set_model_manager(FakeMgr())
+        try:
+            self.assertEqual(self.client.get("/api/models").status_code, 401)
+            j = self.client.get("/api/models", auth=self.auth).json()
+            self.assertEqual(j["id"], "yolo26x")
+            self.assertTrue(any(m["id"] == "rfdetr-nano" for m in j["models"]))
+            cur = [m for m in j["models"] if m["current"]]
+            self.assertEqual([m["id"] for m in cur], ["yolo26x"])
+            self.assertEqual({f["id"] for f in j["families"]}, {"yolo26", "rtdetr", "rfdetr", "yoloe"})
+            self.assertEqual(self.client.post("/api/model", json={"id": "yolo26n"}).status_code, 401)
+            ok = self.client.post("/api/model", auth=self.auth, json={"id": "yoloe-26s", "prompts": ["boat"]})
+            self.assertEqual(ok.status_code, 200)
+            self.assertEqual(calls, [("yoloe-26s", ["boat"])])
+            self.assertEqual(self.client.post("/api/model", auth=self.auth, json={"id": "../../x.pt"}).status_code, 400)
+            self.assertEqual(self.client.post("/api/model", auth=self.auth, json={"id": "busy"}).status_code, 409)
+            self.assertEqual(self.client.get("/api/state", auth=self.auth).json()["model"]["id"], "yolo26x")
+        finally:
+            dash.set_model_manager(None)
 
     def test_set_source_rejects_bad_source(self):
         import tactical_web_dashboard as dash
@@ -528,7 +579,7 @@ class RecorderTests(unittest.TestCase):
         self.assertEqual(called, [None])                      # on_done(None): bildirim klipsiz de calisir
 
 
-class ClipDatabaseTests(unittest.TestCase):
+class ClipDatabaseTests(_TempCwd):
     def test_clip_path_roundtrip_and_purge_removes_files(self):
         import omni_database
         d = tempfile.mkdtemp()
@@ -548,6 +599,185 @@ class ClipDatabaseTests(unittest.TestCase):
         db2.stop()
         self.assertFalse(os.path.exists(img))
         self.assertFalse(os.path.exists(clip))
+
+
+class ModelCatalogTests(unittest.TestCase):
+    def test_catalog_is_consistent(self):
+        import models
+        ids = [m.id for m in models.CATALOG]
+        self.assertEqual(len(ids), len(set(ids)))
+        self.assertIn(models.DEFAULT_ID, ids)
+        for m in models.CATALOG:
+            self.assertTrue(m.description.strip(), m.id)
+            self.assertIn(m.family, models.FAMILIES)
+            self.assertTrue(1 <= m.speed <= 5 and 1 <= m.accuracy <= 5, m.id)
+            self.assertIn(m.gpu, ("cpu_ok", "gpu_recommended", "gpu_required"))
+            self.assertEqual(m.open_vocab, m.family == "yoloe" and not m.prompt_free, m.id)
+            self.assertEqual(m.backend == "rfdetr", m.family == "rfdetr", m.id)
+        # config'deki varsayilan model katalogda olmali (eski kodla uyum)
+        from config import SystemState
+        self.assertIsNotNone(models.by_weights(SystemState.MODEL_NAME))
+
+    def test_prompts_are_sanitized(self):
+        import models
+        out = models.sanitize_prompts(["  person ", "PERSON", "boat\n\tship", "x" * 100, "", None] + [f"c{i}" for i in range(80)])
+        self.assertEqual(out[0], "person")
+        self.assertNotIn("PERSON", out)                    # buyuk/kucuk harf tekrari
+        self.assertIn("boat ship", out)                    # bosluk/satir sonu temizlenir
+        self.assertTrue(all(len(p) <= models.MAX_PROMPT_LEN for p in out))
+        self.assertLessEqual(len(out), models.MAX_PROMPTS)
+
+
+class FakeBackend:
+    def __init__(self, names, prompts=None, device="cpu"):
+        self.names, self.prompts, self.device, self.closed = names, prompts or [], device, False
+
+    def predict(self, frame):
+        raise AssertionError("kullanilmamali")
+
+    def close(self):
+        self.closed = True
+
+
+def make_detector(names):
+    """Gercek model yuklemeden OmniDetector (yalniz takas mantigini test etmek icin)."""
+    import threading
+    from omni_detector import OmniDetector, new_tracker
+    d = OmniDetector.__new__(OmniDetector)
+    d._state_lock, d._infer_lock = threading.RLock(), threading.Lock()
+    d.backend = d.model = FakeBackend(names)
+    d.model_id, d.device = "yolo26x", "cpu"
+    d.track_history, d.track_seen = {}, {}
+    d.last_detections, d.last_labels, d.last_anomaly_boxes, d.last_anomaly_labels = None, [], [], []
+    d.last_strobe_boxes, d.last_strobe_labels, d.last_threats = [], [], []
+    d.tracker = new_tracker()
+    return d
+
+
+@unittest.skipUnless(HAS_SV, "supervision/trackers yok")
+class ModelSwapTests(unittest.TestCase):
+    def test_swap_remaps_targets_by_name_and_frees_old(self):
+        from config import SystemState as SS
+        d = make_detector({0: "person", 2: "car", 8: "boat"})
+        old = d.backend
+        SS.ACTIVE_TARGET_NAMES, SS.ACTIVE_TARGET_IDS = ["PERSON", "BOAT"], [0, 8]
+        new = FakeBackend({0: "car", 1: "person"})             # numaralar FARKLI, 'boat' yok
+        dropped = d.swap_backend(new, "yolo26n")
+        self.assertEqual(dropped, ["BOAT"])
+        self.assertEqual(SS.ACTIVE_TARGET_NAMES, ["PERSON"])
+        self.assertEqual(SS.ACTIVE_TARGET_IDS, [1])            # person artik 1 numarali
+        self.assertEqual(SS.MODEL_CLASSES, {0: "car", 1: "person"})
+        self.assertEqual(d.model_id, "yolo26n")
+        self.assertTrue(old.closed)                            # eski model serbest birakildi
+        SS.ACTIVE_TARGET_NAMES, SS.ACTIVE_TARGET_IDS = [], []
+
+
+class ModelManagerTests(unittest.TestCase):
+    def _mgr(self, factory=None, names=None):
+        import tempfile
+        from model_manager import ModelManager
+        det = make_detector(names or {0: "person"})
+        path = os.path.join(tempfile.mkdtemp(), "sel.json")
+        return ModelManager(det, selection_path=path, backend_factory=factory or (lambda info, prompts: FakeBackend({0: "person"}, prompts))), det, path
+
+    def _wait(self, cond, timeout=5.0):
+        import time
+        end = time.time() + timeout
+        while time.time() < end and not cond():
+            time.sleep(0.02)
+        return cond()
+
+    def test_valid_request_swaps_and_persists(self):
+        import json
+        mgr, det, path = self._mgr()
+        info = mgr.request("yoloe-26s", ["boat", "ship"])
+        self.assertEqual(info.id, "yoloe-26s")
+        self.assertTrue(self._wait(lambda: det.model_id == "yoloe-26s" and mgr.loading_id is None))
+        self.assertEqual(json.load(open(path, encoding="utf-8"))["id"], "yoloe-26s")
+        from model_manager import load_selection
+        sel = load_selection(path)
+        self.assertEqual(sel[0].id, "yoloe-26s")
+
+    def test_rejects_unknown_ids_and_paths(self):
+        mgr, det, _ = self._mgr()
+        for bad in ("", "../../etc/passwd", "yolo26x.pt", "http://evil/x.pt", "nope"):
+            with self.assertRaises(ValueError, msg=bad):
+                mgr.request(bad)
+
+    def test_failed_load_keeps_old_model_and_reports_error(self):
+        def boom(info, prompts):
+            raise RuntimeError("indirme basarisiz")
+        mgr, det, _ = self._mgr(boom)
+        mgr.request("yolo26n")
+        self.assertTrue(self._wait(lambda: mgr.loading_id is None and mgr.error))
+        self.assertEqual(det.model_id, "yolo26x")              # eski model degismedi
+        self.assertIn("indirme basarisiz", mgr.error)
+
+    def test_busy_while_loading(self):
+        import threading
+        from model_manager import ModelBusy
+        gate = threading.Event()
+        mgr, det, _ = self._mgr(lambda info, prompts: (gate.wait(5), FakeBackend({0: "person"}))[1])
+        mgr.request("yolo26n")
+        try:
+            with self.assertRaises(ModelBusy):
+                mgr.request("yolo26s")
+        finally:
+            gate.set()
+            self._wait(lambda: mgr.loading_id is None)
+
+    def test_rfdetr_needs_package(self):
+        import models
+        mgr, det, _ = self._mgr()
+        orig = models.rfdetr_available
+        models.rfdetr_available = lambda: False
+        try:
+            with self.assertRaises(ValueError):
+                mgr.request("rfdetr-nano")
+        finally:
+            models.rfdetr_available = orig
+
+    def test_corrupt_selection_file_is_ignored(self):
+        import tempfile
+        from model_manager import load_selection
+        p = os.path.join(tempfile.mkdtemp(), "s.json")
+        with open(p, "w", encoding="utf-8") as fh:
+            fh.write("{bozuk json")
+        self.assertIsNone(load_selection(p))
+        self.assertIsNone(load_selection(os.path.join(os.path.dirname(p), "yok.json")))
+
+
+def _bus_frame():
+    import cv2
+    import ultralytics
+    img = cv2.imread(os.path.join(os.path.dirname(ultralytics.__file__), "assets", "bus.jpg"))
+    return cv2.resize(img, (1280, 720))
+
+
+@unittest.skipUnless(HAS_CV2 and os.path.exists(os.path.join(ROOT, "yolo26n.pt")), "yolo26n.pt diskte degil")
+class RealUltralyticsBackendTests(unittest.TestCase):
+    def test_yolo26n_detects_people_and_bus(self):
+        import models
+        from omni_backends import build_backend
+        b = build_backend(models.get("yolo26n"))
+        det = b.predict(_bus_frame())
+        found = {b.names[int(c)] for c in det.class_id}
+        self.assertIn("person", found)
+        self.assertIn("bus", found)
+        b.close()
+
+
+@unittest.skipUnless(HAS_CV2 and os.path.exists(os.path.expanduser("~/.cache/roboflow/models/rf-detr-nano.pth")), "rf-detr-nano agirligi diskte degil")
+class RealRFDETRBackendTests(unittest.TestCase):
+    def test_rfdetr_nano_uses_coco_names_correctly(self):
+        import models
+        from omni_backends import build_backend
+        b = build_backend(models.get("rfdetr-nano"))
+        det = b.predict(_bus_frame())
+        found = {b.names[int(c)] for c in det.class_id}
+        self.assertIn("person", found)   # COCO-91 numaralari dogru adlara eslenmeli (eskiden 'bicycle' cikardi)
+        self.assertIn("bus", found)
+        b.close()
 
 
 class ThemeSyncTests(unittest.TestCase):

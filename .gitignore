@@ -50,4 +50,8 @@ token.txt
 # Web arayuzu kaynak bagimliliklari (derlenmis cikti static/ repoda)
 web/node_modules/
 start.log
+model_selection.json
 .start_state.json
+compare_out/
+# Ultralytics'in YOLOE icin indirdigi metin kodlayici (>100 MB: GitHub reddeder)
+mobileclip*.ts

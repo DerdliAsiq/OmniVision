@@ -145,6 +145,19 @@ button, input { font: inherit; color: inherit; }
 .modal.clip video { width: 100%; max-height: 70vh; background: #000; border-radius: 6px; }
 .evid { display: flex; gap: 6px; flex-wrap: wrap; }
 
+.chips-row { display: flex; flex-wrap: wrap; gap: 6px; }
+.model { background: var(--bg-void); border: 1px solid var(--border); border-radius: 8px; padding: 12px; display: flex; flex-direction: column; gap: 8px; }
+.model.active { border-color: var(--accent); box-shadow: 0 0 12px rgba(0, 229, 255, 0.25); }
+.model header { display: flex; flex-direction: column; gap: 6px; }
+.model h4 { margin: 0; font-size: 1.1rem; letter-spacing: 1px; }
+.model p { margin: 0; color: var(--muted); font-size: 15px; }
+.badge.ok { border-color: var(--success); color: var(--success); }
+.meter { display: flex; align-items: center; gap: 8px; font-family: var(--font-mono); font-size: 12px; color: var(--muted); text-transform: uppercase; }
+.meter i { display: inline-flex; gap: 3px; }
+.meter b { width: 14px; height: 8px; border-radius: 2px; background: var(--off); }
+.meter b.on { background: var(--accent); }
+.small { font-size: 13px; }
+
 .mobile-bar { display: none; }
 
 /* --- Dar ekran --- */

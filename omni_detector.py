@@ -4,27 +4,32 @@ import cv2
 import time
 import warnings
 import numpy as np
-import os
 from config import SystemState
+import gc
 import supervision as sv
+from trackers import ByteTrackTracker
+import models
+from omni_backends import build_backend
 
 # ultralytics>=8.4 'half' parametresini kaldirdi ('quantize' kullaniliyor).
 # Asagidaki cagrilar yeni API ile yapilir; bu filtre sadece ucuncu parti
 # ic yollardan gelebilecek kalinti uyarilari susturmak icin emniyet supabidir.
 warnings.filterwarnings("ignore", message=".*'half' is deprecated.*")
 
-try:
-    from ultralytics import YOLO
-    import torch
-except ImportError:
-    YOLO = None
-    torch = None
-
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("OmniVision")
 
+def new_tracker():
+    """ByteTrack (Roboflow 'trackers' paketi: supervision>=0.27 sv.ByteTrack'i kaldirdi).
+    Parametreler eski sv.ByteTrack davranisini korur: cikarim zaten conf>=0.45 oldugundan tum kutular iz
+    baslatabilir (aktivasyon/yuksek-guven esigi 0.45) ve iz ilk gorulmede onaylanir (stride-3 ile 2 kare
+    onay iz acilisini ~6 kare geciktirirdi); eslesme icin en az IoU 0.2 (eski 'matching threshold 0.8')."""
+    return ByteTrackTracker(lost_track_buffer=30, frame_rate=30.0, track_activation_threshold=0.45,
+                            minimum_consecutive_frames=1, minimum_iou_threshold=0.2, high_conf_det_threshold=0.45)
+
+
 class OmniDetector:
-    def __init__(self, base_model_name=None):
+    def __init__(self, base_model_name=None, prompts=None):
         # Kanonik model adi: config.SystemState.MODEL_NAME (tek kaynak)
         if base_model_name is None:
             base_model_name = SystemState.MODEL_NAME
@@ -48,61 +53,27 @@ class OmniDetector:
         self._state_lock = threading.RLock()
         self._infer_lock = threading.Lock()
 
-        if YOLO is None:
-            raise RuntimeError("[X] ultralytics paketi bulunamadı.")
-
-        model_path = f"{base_model_name}.engine" if os.path.exists(f"{base_model_name}.engine") else f"{base_model_name}.pt"
-        self.model = YOLO(model_path)
-        SystemState.MODEL_CLASSES = self.model.names
-        
-        # [VRAM OPTİMİZASYONU] RTX 2050 4GB VRAM Darboğazı Çözümü
-        # ultralytics>=8.4: FP16 icin 'half=True' yerine 'quantize=16' gecilir.
-        # infer_kw: her model cagrisina eklenen FP16 argumani (CPU'da bos).
-        if torch and torch.cuda.is_available():
-            self.device = 0
-            torch.backends.cudnn.benchmark = True  # sabit 640 giris: en hizli cekirdekleri sec
-            self.infer_kw = {"quantize": 16}  # FP16 (Bellek Tüketimi Yarıya İner)
-            logger.info(f"[*] GPU Aktif. VRAM Tüketimi FP16 (Yarı Hassasiyet) ile optimize edildi.")
+        # Model: katalogdaki kimlik/agirlik adi ya da ozel agirlik yolu. Arka uc (Ultralytics/RF-DETR) cihazi,
+        # FP16'yi ve isinmayi kendi halleder; takip/alarm kodu yalniz backend.predict()'i bilir.
+        info = models.by_weights(base_model_name)
+        self.model_id = info.id if info else str(base_model_name)
+        logger.info(f"[*] Model yukleniyor: {info.label if info else base_model_name} ...")
+        self.backend = build_backend(info or base_model_name, prompts)
+        self.model = self.backend  # eski kodla uyum (None kontrolleri)
+        self.device = self.backend.device
+        SystemState.MODEL_CLASSES = self.backend.names
+        if self.device == "cpu":
+            logger.warning("[!] CUDA GPU bulunamadı. Sistem CPU modunda.")
         else:
-            self.device = "cpu"
-            self.infer_kw = {}
-            logger.warning("[!] CUDA GPU bulunamadı. Sistem CPU (Ryzen) Modunda.")
+            logger.info("[*] GPU Aktif. VRAM tüketimi FP16 (yarı hassasiyet) ile optimize edildi.")
 
-        logger.info(f"[*] Predator Çekirdeği Isıtılıyor (Motor: {self.device})...")
-        try:
-            try:
-                self._warmup(SystemState.AI_RESOLUTION)
-            except Exception as e:
-                # 'quantize' kurulu ultralytics surumunda gecerli arguman degilse 'half=True'ya don
-                # (aksi halde asagidaki catch-all sessizce CPU/480p'ye dusururdu).
-                if self.infer_kw.get("quantize") and "valid YOLO argument" in str(e):
-                    logger.warning("[!] 'quantize' bu ultralytics surumunde yok, half=True kullaniliyor.")
-                    self.infer_kw = {"half": True}
-                    self._warmup(SystemState.AI_RESOLUTION)
-                else:
-                    raise
-        except Exception as e:
-            # RTX 2050 4GB + XL model OOM olabilir: cozunurlugu dusurup CPU'ya dus.
-            logger.warning(f"Warmup basarisiz ({e}), 480p/CPU fallback deneniyor...")
-            try:
-                SystemState.AI_RESOLUTION = 480
-                self.device = "cpu"
-                self.infer_kw = {}
-                self._warmup(480)
-            except Exception as e2:
-                raise RuntimeError(f"Model warmup basarisiz: {e2}") from e2
-
-        self.tracker = sv.ByteTrack()
+        self.tracker = new_tracker()
         self.box_annotator = sv.BoxAnnotator(thickness=2)
         self.label_annotator = sv.LabelAnnotator(text_thickness=2, text_scale=0.5)
         self.trace_annotator = sv.TraceAnnotator(thickness=2, trace_length=30, position=sv.Position.BOTTOM_CENTER)
 
         self.track_seen = {}
         self._build_zones(1280, 720)
-
-    def _warmup(self, size):
-        dummy_frame = np.zeros((size, size, 3), dtype=np.uint8)
-        self.model(dummy_frame, imgsz=size, device=self.device, verbose=False, **self.infer_kw)
 
     def _build_zones(self, w, h):
         """Poligonlar 1280x720 referans cerceveye gore tanimli; gercek kare boyutuna olceklenir."""
@@ -173,25 +144,58 @@ class OmniDetector:
 
         return processed_frame
 
+    def _reset_locked(self):
+        """Takip gecmisini sifirla. Cagiran _infer_lock + _state_lock'u tutuyor olmali."""
+        self.track_history = {}
+        self.track_seen = {}
+        # Takip ID'leri bastan baslar: DB'de farkli oturumlar karismasin diye oturum no yenile.
+        SystemState.TRACK_SESSION = int(time.time() * 1000)
+        self.last_detections = None
+        self.last_labels = []
+        self.last_anomaly_boxes = []
+        self.last_anomaly_labels = []
+        self.last_strobe_boxes = []
+        self.last_strobe_labels = []
+        self.last_threats = []
+        try:
+            self.tracker = new_tracker()
+        except Exception:
+            pass
+
     def reset_history(self):
         """Kaynak degisiminde eski takip ID'lerini tasiyma."""
         with self._infer_lock:  # suren bir cikarim bitsin, eski tracker'a yazmasin
             with self._state_lock:
-                self.track_history = {}
-                self.track_seen = {}
-                # Takip ID'leri 1'den baslar: DB'de farkli oturumlar karismasin diye oturum no yenile.
-                SystemState.TRACK_SESSION = int(time.time() * 1000)
-                self.last_detections = None
-                self.last_labels = []
-                self.last_anomaly_boxes = []
-                self.last_anomaly_labels = []
-                self.last_strobe_boxes = []
-                self.last_strobe_labels = []
-                self.last_threats = []
-            try:
-                self.tracker = sv.ByteTrack()
-            except Exception:
-                pass
+                self._reset_locked()
+
+    def swap_backend(self, backend, model_id):
+        """Yeni (yuklenmis+isinmis) arka ucu tek hamlede devreye al, eskisini bellekten at.
+        Sinif numaralari modeller arasinda farkli: secili hedefler ISIMLE yeni modele tasinir.
+        Donus: yeni modelde karsiligi olmayan hedef adlari."""
+        with self._infer_lock:          # suren cikarim bitsin
+            with self._state_lock:
+                old = self.backend
+                self.backend, self.model, self.model_id, self.device = backend, backend, model_id, backend.device
+                SystemState.MODEL_CLASSES = backend.names
+                by_name = {n.upper(): i for i, n in backend.names.items()}
+                kept_names = [n for n in SystemState.ACTIVE_TARGET_NAMES if n.upper() in by_name]
+                dropped = [n for n in SystemState.ACTIVE_TARGET_NAMES if n.upper() not in by_name]
+                SystemState.ACTIVE_TARGET_NAMES = kept_names
+                SystemState.ACTIVE_TARGET_IDS = [by_name[n.upper()] for n in kept_names]
+                self._reset_locked()    # eski sinif numaralariyla uretilmis izler gecersiz
+        try:
+            old.close()
+        except Exception:
+            pass
+        del old
+        gc.collect()
+        try:
+            import torch
+            if torch.cuda.is_available():
+                torch.cuda.empty_cache()  # model degisiminde bir kez (periyodik degil)
+        except Exception:
+            pass
+        return dropped
 
     # ------------------------------------------------------------------ cikarim (ayri thread'den cagrilabilir)
     def infer(self, frame):
@@ -215,9 +219,13 @@ class OmniDetector:
             fh, fw = frame.shape[:2]
             if (fw, fh) != self.zone_dims:
                 self._build_zones(fw, fh)
-            results = self.model(frame, imgsz=SystemState.AI_RESOLUTION, device=self.device, conf=0.45, verbose=False, **self.infer_kw)[0]
-            detections = sv.Detections.from_ultralytics(results)
-            detections = self.tracker.update_with_detections(detections)
+            backend = self.backend  # swap sirasinda tek cikarim tutarli bir modelle bitsin
+            detections = backend.predict(frame)
+            detections = self.tracker.update(detections)
+            if detections.tracker_id is not None:
+                # 'trackers' paketi bir nesneyi ilk gordugunde kimlik vermez (-1), ikinci cikarimda onaylar.
+                # Onaysizlar goruntulenmez/loglanmaz (aksi halde hepsi ortak '#-1' olurdu).
+                detections = detections[detections.tracker_id >= 0]
 
             if SystemState.POLYGON_ZONES_ACTIVE:
                 SystemState.ZONE_VIOLATIONS.clear()
@@ -246,7 +254,7 @@ class OmniDetector:
                         self.track_history[tracker_id] = now_m
 
                     elapsed_time = now_m - self.track_history[tracker_id]
-                    class_name = results.names[detections.class_id[i]].upper()
+                    class_name = backend.names.get(int(detections.class_id[i]), str(int(detections.class_id[i]))).upper()
                     confidence = float(detections.confidence[i])
                     box = detections.xyxy[i]
 

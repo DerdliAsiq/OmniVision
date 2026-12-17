@@ -25,6 +25,9 @@ export const command = (action, extra = {}) =>
 export const getState = () => api('/api/state');
 export const getClasses = () => api('/api/classes');
 export const getMedia = () => api('/api/media');
+export const getModels = () => api('/api/models');
+export const selectModel = (id, prompts) =>
+  api('/api/model', { method: 'POST', body: JSON.stringify({ id, prompts }) });
 export const getSummary = () => api('/api/summary');
 export const getLogs = (q, limit, offset) =>
   api(`/api/logs?q=${encodeURIComponent(q || '')}&limit=${limit}&offset=${offset}`);

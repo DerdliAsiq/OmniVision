@@ -9,6 +9,7 @@ from omni_detector import OmniDetector
 from omni_pipeline import InferencePipeline
 from omni_recorder import ClipRecorder
 from omni_notify import TelegramNotifier, AlarmGate
+from model_manager import ModelManager, load_selection
 from perf import StageProfiler
 from omni_ui import TacticalUI
 from omni_database import OmniDatabase
@@ -83,13 +84,21 @@ def main():
             if not vids:
                 raise cam_err
             engine = OmniEngine(source=vids[0])
-        detector = OmniDetector()
+        # Panelden secilen son model (varsa) ile baslat; yuklenemezse varsayilana don.
+        sel = load_selection()
+        try:
+            detector = OmniDetector(sel[0].id, sel[1]) if sel else OmniDetector()
+        except Exception as model_err:
+            logger.warning(f"Kayitli model yuklenemedi ({model_err}); varsayilan modele donuluyor.")
+            detector = OmniDetector()
+        model_manager = ModelManager(detector)
         ui = TacticalUI()
         db = OmniDatabase() 
         voice = OmniVoice() 
         lidar = OmniLidar()
         try:
             tactical_web_dashboard.set_engine_ref(engine, detector)
+            tactical_web_dashboard.set_model_manager(model_manager)
         except Exception:
             pass
     except Exception as e:

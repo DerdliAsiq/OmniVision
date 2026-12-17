@@ -10,7 +10,9 @@ ultralytics
 torch
 psutil
 numpy
-supervision<0.27  # 0.27+ sv.ByteTrack'i kaldirdi (trackers paketine tasindi)
+supervision>=0.31   # ByteTrack artik 'trackers' paketinde (sv.ByteTrack 0.27'de kaldirildi); rfdetr >=0.29 ister
+trackers
+rfdetr              # RF-DETR modeli (Apache-2.0); model secici bu paket yoksa onu pasif gosterir
 fastapi
 uvicorn
 pygame

@@ -159,6 +159,10 @@ Copy `.env.example` to `.env`:
 
 Security notes: Basic Auth without TLS, no rate limiting — do not expose to the internet. Use LAN/VPN. `DELETE /api/wipe` is destructive (confirmation in UI + auth required).
 
+## Models
+
+The web panel's **Model** tab lists YOLO26 (n/s/m/l/x), RT-DETR, RF-DETR and YOLOE (open-vocabulary: type the classes, e.g. `boat, ship, buoy`) with descriptions, licence, size and relative speed/accuracy. Selecting one loads it in the background (the current model keeps running) and your selected targets are carried over by name; the choice is remembered in `model_selection.json`. Weights download on first use (RF-DETR Nano is ~349 MB; YOLOE needs internet + `git` the first time). The speed/accuracy bars are relative estimates: measure on your own footage with `python tools/compare_models.py video.mp4`. Licences differ: YOLO26/RT-DETR/YOLOE are AGPL-3.0 (Ultralytics), RF-DETR is Apache-2.0.
+
 ## Web UI development
 
 The UI source is in `web/` (Preact + Vite). The built files in `static/` are committed, so running OmniVision needs no Node. To change the UI:

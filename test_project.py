@@ -232,7 +232,9 @@ class ValidationSuite:
             # ultralytics>=8.4: 'half' kaldirildi, 'quantize' kullanilmali
             assert "half=self.use_half" not in detector_source, "Deprecated 'half' kwarg still passed to YOLO"
             assert "use_half" not in detector_source, "Stale 'use_half' attribute still present"
-            assert "**self.infer_kw" in detector_source, "YOLO calls must pass infer_kw (quantize/half fallback)"
+            assert "backend.predict" in detector_source, "dedektor modeli arka uc (backend) uzerinden cagirmali"
+            backends_source = (self.project_root / "omni_backends.py").read_text(encoding="utf-8")
+            assert "**self.infer_kw" in backends_source, "YOLO calls must pass infer_kw (quantize/half fallback)"
 
             engine_file = self.project_root / "omni_engine.py"
             engine_source = engine_file.read_text(encoding="utf-8")

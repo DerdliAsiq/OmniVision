@@ -7,12 +7,14 @@ import { Toggles } from './components/Toggles';
 import { TargetsTab } from './components/TargetsTab';
 import { SourceTab } from './components/SourceTab';
 import { SystemTab } from './components/SystemTab';
+import { ModelTab } from './components/ModelTab';
 import { Archive } from './components/Archive';
 import { AlarmBanner, Toasts } from './components/Feedback';
 
 const TABS = [
   { id: 'targets', label: 'Hedef' },
   { id: 'source', label: 'Kaynak' },
+  { id: 'model', label: 'Model' },
   { id: 'system', label: 'Sistem' },
 ];
 
@@ -65,6 +67,7 @@ export function App() {
               {offline && <p class="note warn">Sunucu durumu alınamıyor: {error.message}</p>}
               {tab === 'targets' && <TargetsTab state={state} run={run} push={push} />}
               {tab === 'source' && <SourceTab state={state} run={run} push={push} />}
+              {tab === 'model' && <ModelTab state={state} push={push} />}
               {tab === 'system' && <SystemTab state={state} run={run} push={push} />}
             </div>
           </aside>

@@ -17,6 +17,8 @@ from fastapi.security import HTTPBasic, HTTPBasicCredentials
 from fastapi.responses import HTMLResponse, StreamingResponse, Response, FileResponse
 from pydantic import BaseModel
 from config import SystemState
+import models as model_catalog
+from model_manager import ModelBusy
 
 try:
     from omni_engine import list_local_videos as _list_local_videos, is_youtube_url as _is_youtube_url, validate_source as _validate_source
@@ -90,6 +92,13 @@ _detector_ref = None
 
 _notifier = None
 _recorder = None
+_model_manager = None
+
+
+def set_model_manager(manager=None):
+    """main.py: panelden canli model degisimi icin."""
+    global _model_manager
+    _model_manager = manager
 
 
 def set_notifier(notifier=None, recorder=None):
@@ -162,6 +171,11 @@ async def video_generator():
 @app.get("/video_feed")
 async def video_feed(credentials: HTTPBasicCredentials = Depends(verify_credentials)):
     return StreamingResponse(video_generator(), media_type="multipart/x-mixed-replace; boundary=frame")
+
+class ModelData(BaseModel):
+    id: str
+    prompts: list[str] | None = None
+
 
 class CommandData(BaseModel):
     action: str
@@ -377,6 +391,7 @@ def _state_payload():
         "notify": {"configured": bool(_notifier and _notifier.configured), "enabled": bool(SS.NOTIFY_ENABLED),
                    "sent": int(getattr(_notifier, "sent", 0) or 0), "last_error": str(getattr(SS, "NOTIFY_LAST_ERROR", "") or "")},
         "clip": {"enabled": bool(_recorder and _recorder.enabled), "pre": SS.CLIP_PRE_SEC, "post": SS.CLIP_POST_SEC},
+        "model": _model_manager.state() if _model_manager else None,
         "alarm": {"count": int(getattr(SS, "ALARM_EVENT_COUNT", 0)),
                   "last_ts": float(last.get("ts", 0.0)), "last_label": str(last.get("label", "")),
                   "last_image": str(last.get("image", "")), "last_id": last.get("id")},
@@ -385,6 +400,28 @@ def _state_payload():
 @app.get("/api/state")
 def get_state(credentials: HTTPBasicCredentials = Depends(verify_credentials)):
     return _state_payload()
+
+@app.get("/api/models")
+def list_models(credentials: HTTPBasicCredentials = Depends(verify_credentials)):
+    st = _model_manager.state() if _model_manager else {"id": None, "loading": None, "error": "", "note": "", "prompts": []}
+    return {**st,
+            "families": [{"id": k, "label": v[0], "description": v[1]} for k, v in model_catalog.FAMILIES.items()],
+            "models": [model_catalog.public(m, st["id"]) for m in model_catalog.CATALOG]}
+
+
+@app.post("/api/model")
+def select_model(body: ModelData, credentials: HTTPBasicCredentials = Depends(verify_credentials)):
+    """Modeli canli degistir (arka planda yuklenir). Yalniz katalogdaki kimlikler kabul edilir."""
+    if _model_manager is None:
+        raise HTTPException(status_code=409, detail="Model yoneticisi henuz hazir degil")
+    try:
+        info = _model_manager.request(body.id, body.prompts)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except ModelBusy as e:
+        raise HTTPException(status_code=409, detail=str(e))
+    return {"status": "loading", "id": info.id, "label": info.label}
+
 
 @app.post("/api/notify/test")
 def notify_test(credentials: HTTPBasicCredentials = Depends(verify_credentials)):

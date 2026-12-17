@@ -42,7 +42,7 @@ PY_PREFERENCE = ("3.12", "3.13", "3.11", "3.14", "3.10")  # en cok test edilende
 TORCH_INDEX_URL = "https://download.pytorch.org/whl/{}"
 # Saglik kontrolunde import edilecek moduller (requirements.txt ile eslesir).
 CORE_MODULES = ["cv2", "ultralytics", "supervision", "torch", "fastapi", "uvicorn", "PIL", "psutil",
-                "numpy", "pygame", "dotenv", "serial", "speech_recognition", "faster_whisper", "yt_dlp"]
+                "numpy", "pygame", "dotenv", "serial", "speech_recognition", "faster_whisper", "yt_dlp", "trackers"]
 # Torch'u start.py ayri kurar; PyAudio derleme gerektirebildigi icin en iyi cabayla kurulur.
 SKIP_IN_REQ = {"torch", "torchvision", "pyaudio"}
 
