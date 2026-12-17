@@ -25,7 +25,9 @@ def open_target_menu():
         if tk_policy.is_active():
             print("[!] Baska bir menu acik, once onu kapatin.")
             return False
-        _menu_open = True
+        # 'global' bildirimi olmadan atama _menu_open'i yerel yapar ve yukaridaki okuma
+        # UnboundLocalError ile coker ([S] tusu hic calismaz). media_menu ile ayni kalip:
+        globals()["_menu_open"] = True
 
     def _job():
         try:

@@ -215,6 +215,28 @@ class StartScriptTests(unittest.TestCase):
         self.assertEqual(self.s.driver_major(""), 0)
 
 
+@unittest.skipUnless(importlib.util.find_spec("tkinter") is not None and HAS_HUD, "tkinter/Pillow yok")
+class TargetMenuKeyTests(unittest.TestCase):
+    """[S] tusu: open_target_menu 'global' eksikligi yuzunden UnboundLocalError ile cokuyordu."""
+
+    def test_open_target_menu_does_not_crash_and_blocks_second_open(self):
+        import target_menu
+        import tk_policy
+        orig = (tk_policy.tk_enabled, tk_policy.is_active, tk_policy.submit)
+        tk_policy.tk_enabled = lambda: True
+        tk_policy.is_active = lambda: False
+        submitted = []
+        tk_policy.submit = lambda fn: submitted.append(fn) or True   # Tk acmadan yalniz kuyruga al
+        try:
+            target_menu._menu_open = False
+            self.assertTrue(target_menu.open_target_menu())           # eskiden UnboundLocalError
+            self.assertFalse(target_menu.open_target_menu())          # zaten acik
+            self.assertEqual(len(submitted), 1)
+        finally:
+            target_menu._menu_open = False
+            tk_policy.tk_enabled, tk_policy.is_active, tk_policy.submit = orig
+
+
 class ThemeSyncTests(unittest.TestCase):
     def test_css_matches_python_palette(self):
         import re
