@@ -154,14 +154,15 @@ class OmniDatabase:
         conn.close()
 
     def stop(self):
-        self.is_running = False
         # Kapanista bekleyen loglari tahliye et (veri kaybi olmasin), en fazla ~5sn.
+        # Yazici thread canliyken bekle; is_running'i ANCAK sonra kapat.
         try:
             deadline = time.time() + 5.0
-            while not self.log_queue.empty() and time.time() < deadline:
+            while not self.log_queue.empty() and self.worker_thread.is_alive() and time.time() < deadline:
                 time.sleep(0.05)
         except Exception:
             pass
+        self.is_running = False
         try:
             self.worker_thread.join(timeout=5)
         except Exception:

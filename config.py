@@ -66,6 +66,8 @@ class SystemState:
 
     C2_USERNAME = os.getenv("C2_USERNAME", "admin")
     C2_PASSWORD = os.getenv("C2_PASSWORD", "1234")
+    # Varsayilan/yer tutucu sifre (.env.example'dan oldugu gibi kopyalanan dahil): LAN'a acilmaz.
+    C2_USES_DEFAULT_CREDS = (C2_USERNAME == "admin" and C2_PASSWORD in ("1234", "buraya-guclu-bir-sifre-yazin"))
     # C2'yi LAN'a acmak icin acik onay gerekir: C2_ALLOW_LAN=1.
     # Varsayilan admin/1234 ile LAN'a acilma main.py'de engellenir.
     C2_ALLOW_LAN = os.getenv("C2_ALLOW_LAN", "0") == "1"

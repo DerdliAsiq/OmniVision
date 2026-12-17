@@ -13,8 +13,7 @@ import logging
 import time
 from fastapi import FastAPI, Depends, HTTPException, status, Query
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
-from fastapi.responses import HTMLResponse, StreamingResponse, Response
-from fastapi.staticfiles import StaticFiles
+from fastapi.responses import HTMLResponse, StreamingResponse, Response, FileResponse
 from pydantic import BaseModel
 from config import SystemState
 
@@ -36,11 +35,12 @@ except Exception:
 # NOT: Basic Auth + paylasilan oturum nedeniyle tarayici CSRF riski vardir.
 # C2 panelini internete ACMAYIN; yalnizca guvenilir LAN/VPN icinde kullanin.
 # DELETE /api/wipe gibi yikici islemler icin tarayici onayi (confirm) + auth gerekir.
-if SystemState.C2_USERNAME == "admin" and SystemState.C2_PASSWORD == "1234":
-    logger.warning("[!] C2 varsayilan kimlik bilgileri (admin/1234) kullaniliyor! .env ile guclu sifre belirleyin.")
+if SystemState.C2_USES_DEFAULT_CREDS:
+    logger.warning("[!] C2 varsayilan/yer tutucu kimlik bilgileri kullaniliyor! .env ile guclu sifre belirleyin.")
 def verify_credentials(credentials: HTTPBasicCredentials = Depends(security)):
-    is_user_ok = secrets.compare_digest(credentials.username, SystemState.C2_USERNAME)
-    is_pass_ok = secrets.compare_digest(credentials.password, SystemState.C2_PASSWORD)
+    # compare_digest str'de ASCII disi karakterde TypeError atar (500): bytes ile karsilastir.
+    is_user_ok = secrets.compare_digest(credentials.username.encode("utf-8"), str(SystemState.C2_USERNAME).encode("utf-8"))
+    is_pass_ok = secrets.compare_digest(credentials.password.encode("utf-8"), str(SystemState.C2_PASSWORD).encode("utf-8"))
     if not (is_user_ok and is_pass_ok):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -49,11 +49,19 @@ def verify_credentials(credentials: HTTPBasicCredentials = Depends(security)):
         )
     return credentials
 
-# Kanıt klasörünü oluştur ve statik olarak mount et
+# Kanıt klasörünü oluştur. StaticFiles mount'u Depends uygulamaz (kimliksiz erisim),
+# bu yuzden kanitlar auth'lu rota ile servis edilir.
 if not os.path.exists(SystemState.EVIDENCE_DIR):
     os.makedirs(SystemState.EVIDENCE_DIR)
-# Dizin yolunu çapraz platform için güvenli hale getir
-app.mount(f"/{os.path.basename(SystemState.EVIDENCE_DIR)}", StaticFiles(directory=SystemState.EVIDENCE_DIR), name="evidence")
+
+@app.get("/evidence_captures/{name}")
+async def evidence_file(name: str, credentials: HTTPBasicCredentials = Depends(verify_credentials)):
+    base = Path(SystemState.EVIDENCE_DIR).resolve()
+    p = (base / name).resolve()
+    # Yol gecisini engelle: dosya dogrudan kanit klasorunde olmali.
+    if p.parent != base or not p.is_file() or p.suffix.lower() not in (".jpg", ".jpeg", ".png"):
+        raise HTTPException(status_code=404, detail="Kanit bulunamadi")
+    return FileResponse(p)
 
 latest_frame = None
 frame_lock = threading.Lock()
@@ -251,9 +259,9 @@ async def execute_command(cmd: CommandData, credentials: HTTPBasicCredentials = 
 async def list_media(credentials: HTTPBasicCredentials = Depends(verify_credentials)):
     vdir = SystemState.VIDEO_DIR
     try:
-        _os.makedirs(vdir, exist_ok=True)
+        os.makedirs(vdir, exist_ok=True)
         if _list_local_videos is not None:
-            files = [_os.path.basename(p) for p in _list_local_videos()]
+            files = [os.path.basename(p) for p in _list_local_videos()]
         else:
             files = []
     except Exception as e:

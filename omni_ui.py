@@ -87,7 +87,7 @@ class TacticalUI:
         footer_h = 45
         cv2.rectangle(canvas, (0, h - footer_h), (w + self.panel_width, h), (10, 10, 10), -1)
         cv2.line(canvas, (0, h - footer_h), (w + self.panel_width, h - footer_h), (40, 40, 40), 1)
-        controls = "[Q] ABORT | [S] TARGETS | [C] MEDIA | [Space] PAUSE | [,/.] SEEK | [A] ALARM | [D] HUD | [T] TRACK | [V] VOICE | [Z] ZONE | [L] LiDAR | [F1] DEBUG"
+        controls = "[Q] ABORT | [S] TARGETS | [C] MEDIA | [Space] PAUSE | [,/.] SEEK | [A] ALARM | [D] HUD | [T] TRACK | [V] VOICE | [Z] ZONE | [L] LiDAR | [H] DEBUG"
         ts = cv2.getTextSize(controls, self.font, 0.4, 1)[0]
         cv2.putText(canvas, controls, ((w + self.panel_width - ts[0]) // 2, h - 18), self.font, 0.4, self.CLR_SUBTEXT, 1, cv2.LINE_AA)
 

@@ -23,11 +23,14 @@ DEBUG_FONT = None
 
 def run_web_server():
     # Varsayilan kimlik bilgileriyle LAN'a acilma: acik onay (C2_ALLOW_LAN=1) sart.
-    use_default_creds = (SystemState.C2_USERNAME == "admin" and SystemState.C2_PASSWORD == "1234")
+    # LAN yalniz C2_ALLOW_LAN=1 ile VE varsayilan/yer tutucu sifre degilse acilir.
+    use_default_creds = bool(getattr(SystemState, "C2_USES_DEFAULT_CREDS", True))
     allow_lan = bool(getattr(SystemState, "C2_ALLOW_LAN", False))
-    host = "0.0.0.0" if (allow_lan or not use_default_creds) else getattr(SystemState, "C2_HOST_FALLBACK", "127.0.0.1")
-    if use_default_creds and host == "0.0.0.0":
-        logger.warning("[!] Varsayilan C2 kimlik bilgileriyle LAN'a aciliyor! .env ile guclu sifre belirleyin.")
+    host = getattr(SystemState, "C2_HOST_FALLBACK", "127.0.0.1")
+    if allow_lan and not use_default_creds:
+        host = "0.0.0.0"
+    elif allow_lan and use_default_creds:
+        logger.error("[X] C2_ALLOW_LAN=1 ama varsayilan/yer tutucu sifre var: yalniz 127.0.0.1'de dinlenecek. .env ile guclu sifre belirleyin.")
     try:
         port = int(getattr(SystemState, "C2_PORT", 8000) or 8000)
     except Exception:
