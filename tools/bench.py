@@ -26,17 +26,17 @@ def main():
     ap.add_argument("--model", default=None, help="model adi (varsayilan: config MODEL_NAME)")
     a = ap.parse_args()
 
-    from config import SystemState
+    from omnivision.config import SystemState
     if a.max_width is not None:
         SystemState.MAX_FRAME_WIDTH = a.max_width
     SystemState.SHOW_DASHBOARD = True
 
-    import tactical_web_dashboard as web
-    from omni_detector import OmniDetector
-    from omni_engine import OmniEngine
-    from omni_pipeline import InferencePipeline
-    from omni_ui import TacticalUI
-    from perf import StageProfiler
+    from omnivision.server import tactical_web_dashboard as web
+    from omnivision.core.omni_detector import OmniDetector
+    from omnivision.core.omni_engine import OmniEngine
+    from omnivision.core.omni_pipeline import InferencePipeline
+    from omnivision.ui.omni_ui import TacticalUI
+    from omnivision.core.perf import StageProfiler
 
     engine = OmniEngine(source=os.path.abspath(a.video))
     detector = OmniDetector(a.model)

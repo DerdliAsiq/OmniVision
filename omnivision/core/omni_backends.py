@@ -13,8 +13,8 @@ import os
 import numpy as np
 import supervision as sv
 
-import models
-from config import SystemState
+from omnivision.core import models
+from omnivision.config import SystemState
 
 try:
     from ultralytics import YOLO, RTDETR, YOLOE

@@ -10,7 +10,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 try:
-    from config import SystemState
+    from omnivision.config import SystemState
 except ImportError:
     SystemState = None
 
@@ -21,7 +21,7 @@ logger = logging.getLogger(__name__)
 def _get_video_dir():
     if SystemState is not None:
         return str(SystemState.VIDEO_DIR)
-    return str(Path(__file__).parent.absolute() / "Video_Analiz")
+    return str(Path(__file__).resolve().parents[2] / "Video_Analiz")
 
 
 def _get_supported_exts():

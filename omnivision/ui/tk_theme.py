@@ -1,5 +1,5 @@
 """Tk menuleri icin ortak tema (theme.py paletinden). Davranis degil, yalniz gorunum."""
-from theme import PALETTE as P
+from omnivision.ui.theme import PALETTE as P
 
 BG = P["bg_void"]
 PANEL = P["panel"]

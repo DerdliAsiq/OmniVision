@@ -16,12 +16,12 @@ from fastapi import FastAPI, Depends, HTTPException, status, Query
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
 from fastapi.responses import HTMLResponse, StreamingResponse, Response, FileResponse
 from pydantic import BaseModel
-from config import SystemState
-import models as model_catalog
-from model_manager import ModelBusy
+from omnivision.config import SystemState
+from omnivision.core import models as model_catalog
+from omnivision.core.model_manager import ModelBusy
 
 try:
-    from omni_engine import list_local_videos as _list_local_videos, is_youtube_url as _is_youtube_url, validate_source as _validate_source
+    from omnivision.core.omni_engine import list_local_videos as _list_local_videos, is_youtube_url as _is_youtube_url, validate_source as _validate_source
 except Exception:
     _list_local_videos = None
     _is_youtube_url = None
@@ -33,7 +33,7 @@ logger = logging.getLogger("OmniVision")
 try:
     DB_NAME = str(SystemState.DB_PATH)
 except Exception:
-    DB_NAME = str(Path(__file__).parent / "tactical_vision_v2.db")
+    DB_NAME = str(Path(__file__).resolve().parents[2] / "tactical_vision_v2.db")
 
 # [OFANSİF ZİHNİYET] - C2 Paneli ve API'ler için Kimlik Doğrulama Kalkanı
 # NOT: Basic Auth + paylasilan oturum nedeniyle tarayici CSRF riski vardir.
@@ -58,7 +58,7 @@ def verify_credentials(credentials: HTTPBasicCredentials = Depends(security)):
 if not os.path.exists(SystemState.EVIDENCE_DIR):
     os.makedirs(SystemState.EVIDENCE_DIR)
 
-STATIC_DIR = Path(__file__).parent / "static"
+STATIC_DIR = Path(__file__).resolve().parents[2] / "static"
 
 @app.get("/assets/{name:path}")
 async def web_asset(name: str, credentials: HTTPBasicCredentials = Depends(verify_credentials)):

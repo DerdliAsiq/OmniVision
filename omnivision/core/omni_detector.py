@@ -4,12 +4,12 @@ import cv2
 import time
 import warnings
 import numpy as np
-from config import SystemState
+from omnivision.config import SystemState
 import gc
 import supervision as sv
 from trackers import ByteTrackTracker
-import models
-from omni_backends import build_backend
+from omnivision.core import models
+from omnivision.core.omni_backends import build_backend
 
 # ultralytics>=8.4 'half' parametresini kaldirdi ('quantize' kullaniliyor).
 # Asagidaki cagrilar yeni API ile yapilir; bu filtre sadece ucuncu parti

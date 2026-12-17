@@ -1,8 +1,8 @@
 import threading
 import tkinter as tk
-from config import SystemState
-import tk_policy
-import tk_theme
+from omnivision.config import SystemState
+from omnivision.ui import tk_policy
+from omnivision.ui import tk_theme
 
 # Menü mainloop'u bloklayici oldugu icin ayri thread'de acilir (bkz. main.py).
 # Ayni anda tek pencere acik olabilir (medya menusuyle ortak politika).

@@ -1,7 +1,7 @@
 import threading
 import logging
 import time
-from config import SystemState
+from omnivision.config import SystemState
 
 try:
     import serial

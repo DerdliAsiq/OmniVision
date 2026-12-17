@@ -486,7 +486,7 @@ def ensure_pyaudio():
 
 # ----------------------------------------------------------------------------- 5) dosyalar
 def model_name():
-    p = run([venv_python(), "-c", "from config import SystemState as S; print(S.MODEL_NAME)"], capture=True, timeout=60)
+    p = run([venv_python(), "-c", "from omnivision.config import SystemState as S; print(S.MODEL_NAME)"], capture=True, timeout=60)
     lines = (p.stdout or "").strip().splitlines() if p.returncode == 0 else []
     return lines[-1] if lines else "yolo26x"
 

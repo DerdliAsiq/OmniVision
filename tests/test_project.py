@@ -27,7 +27,7 @@ class ValidationSuite:
     def __init__(self):
         self.passed = 0
         self.failed = 0
-        self.project_root = Path(__file__).parent
+        self.project_root = Path(__file__).resolve().parent.parent
         
     def test(self, name):
         def decorator(func):
@@ -120,7 +120,7 @@ class ValidationSuite:
         @self.test("Model Files: Verify YOLO model files exist (or downloader present)")
         def _():
             sys.path.insert(0, str(self.project_root))
-            from config import SystemState
+            from omnivision.config import SystemState
             model_file = self.project_root / f"{SystemState.MODEL_NAME}.pt"
             downloader = self.project_root / "download_model.py"
             if model_file.exists():
@@ -137,7 +137,7 @@ class ValidationSuite:
         def _():
             sys.path.insert(0, str(self.project_root))
             try:
-                from config import SystemState
+                from omnivision.config import SystemState
                 logger.info(f"✓ config.py loaded successfully")
                 assert hasattr(SystemState, 'TRACKING_ACTIVE'), "Missing TRACKING_ACTIVE"
                 assert hasattr(SystemState, 'SHOW_DASHBOARD'), "Missing SHOW_DASHBOARD"
@@ -158,7 +158,7 @@ class ValidationSuite:
         def _():
             sys.path.insert(0, str(self.project_root))
             try:
-                from omni_detector import OmniDetector
+                from omnivision.core.omni_detector import OmniDetector
                 logger.info("✓ OmniDetector class imported")
                 
                 try:
@@ -177,7 +177,7 @@ class ValidationSuite:
         def _():
             sys.path.insert(0, str(self.project_root))
             try:
-                from omni_engine import OmniEngine
+                from omnivision.core.omni_engine import OmniEngine
                 logger.info("✓ OmniEngine class imported")
                 
                 try:
@@ -206,11 +206,11 @@ class ValidationSuite:
             sys.path.insert(0, str(self.project_root))
             
             # OPTİMİZASYON: Windows'ta UTF-8 karakter okuma hatası fixlendi
-            detector_file = self.project_root / "omni_detector.py"
+            detector_file = self.project_root / "omnivision" / "core" / "omni_detector.py"
             source = detector_file.read_text(encoding="utf-8")
             assert "try:" in source, "Missing try-except in OmniDetector"
             
-            engine_file = self.project_root / "omni_engine.py"
+            engine_file = self.project_root / "omnivision" / "core" / "omni_engine.py"
             source = engine_file.read_text(encoding="utf-8")
             assert "logger" in source, "Missing logging in OmniEngine"
             
@@ -224,7 +224,7 @@ class ValidationSuite:
         @self.test("Code Quality: Verify fixes for critical issues")
         def _():
             import re
-            detector_file = self.project_root / "omni_detector.py"
+            detector_file = self.project_root / "omnivision" / "core" / "omni_detector.py"
             detector_source = detector_file.read_text(encoding="utf-8")
 
             assert "processed_frame" in detector_source, "Detection loop not fixed"
@@ -233,10 +233,10 @@ class ValidationSuite:
             assert "half=self.use_half" not in detector_source, "Deprecated 'half' kwarg still passed to YOLO"
             assert "use_half" not in detector_source, "Stale 'use_half' attribute still present"
             assert "backend.predict" in detector_source, "dedektor modeli arka uc (backend) uzerinden cagirmali"
-            backends_source = (self.project_root / "omni_backends.py").read_text(encoding="utf-8")
+            backends_source = (self.project_root / "omnivision" / "core" / "omni_backends.py").read_text(encoding="utf-8")
             assert "**self.infer_kw" in backends_source, "YOLO calls must pass infer_kw (quantize/half fallback)"
 
-            engine_file = self.project_root / "omni_engine.py"
+            engine_file = self.project_root / "omnivision" / "core" / "omni_engine.py"
             engine_source = engine_file.read_text(encoding="utf-8")
             assert "BUFFERSIZE, 5" in engine_source or "set(cv2.CAP_PROP_BUFFERSIZE, 5)" in engine_source, "Buffer size not increased"
 
@@ -246,9 +246,9 @@ class ValidationSuite:
             main_src = (self.project_root / "main.py").read_text(encoding="utf-8")
             assert "ord('h')" in main_src or 'ord("h")' in main_src, "DEBUG hotkey H'ye tasinmali (F1/cv2 bug)"
             assert "0x70" not in main_src or "ord('h')" in main_src, "Eski 0x70 F1 kontrolu kalmis"
-            assert "DB_PATH" in (self.project_root / "config.py").read_text(encoding="utf-8"), "DB_PATH tek kaynak olmali"
+            assert "DB_PATH" in (self.project_root / "omnivision" / "config.py").read_text(encoding="utf-8"), "DB_PATH tek kaynak olmali"
             assert "def get_frame" in engine_source and "wait_for_frame" in engine_source and "frame_id" in engine_source, "engine kare kimligi + wait_for_frame saglamali"
-            dash_src = (self.project_root / "tactical_web_dashboard.py").read_text(encoding="utf-8")
+            dash_src = (self.project_root / "omnivision" / "server" / "tactical_web_dashboard.py").read_text(encoding="utf-8")
             assert "shell=True" not in dash_src, "shell=True kalmis (pactl)"
             assert "Bilinmeyen komut" in dash_src, "API unknown-action validasyonu eksik"
         return _
@@ -269,7 +269,7 @@ class ValidationSuite:
     def test_9(self):
         @self.test("Workspace: File structure and naming")
         def _():
-            init_file = self.project_root / "__init__.py"
+            init_file = self.project_root / "omnivision" / "__init__.py"
             assert init_file.exists(), "__init__.py not found"
         return _
     

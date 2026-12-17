@@ -79,8 +79,8 @@ def main():
 
     import cv2
     import supervision as sv
-    import models
-    from omni_backends import build_backend
+    from omnivision.core import models
+    from omnivision.core.omni_backends import build_backend
 
     frames = sample_frames(a.video, a.frames)
     if len(frames) < 2:

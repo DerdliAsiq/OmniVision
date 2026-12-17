@@ -32,7 +32,7 @@ HAS_HUD = all(importlib.util.find_spec(m) for m in ("PIL", "numpy", "psutil"))
 
 class ValidateSourceTests(unittest.TestCase):
     def setUp(self):
-        import omni_engine
+        from omnivision.core import omni_engine
         self.v = omni_engine.validate_source
 
     def test_accepts_allowed(self):
@@ -62,7 +62,7 @@ class _TempCwd(unittest.TestCase):
 
 class DatabaseTests(_TempCwd):
     def test_stop_drains_queue_and_stores_session(self):
-        import omni_database
+        from omnivision.core import omni_database
         path = os.path.join(tempfile.mkdtemp(), "t.db")
         db = omni_database.OmniDatabase(path)
         for _ in range(50):
@@ -84,8 +84,8 @@ class DashboardTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         from fastapi.testclient import TestClient
-        from config import SystemState
-        import tactical_web_dashboard as dash
+        from omnivision.config import SystemState
+        from omnivision.server import tactical_web_dashboard as dash
         cls.SS = SystemState
         SystemState.C2_USERNAME, SystemState.C2_PASSWORD = "tester", "s3cret-pass"
         cls.client = TestClient(dash.app)
@@ -142,7 +142,7 @@ class DashboardTests(unittest.TestCase):
         self.assertIn("text/html", r.headers["content-type"])
 
     def test_notify_state_never_exposes_token_and_test_endpoint_works(self):
-        import tactical_web_dashboard as dash
+        from omnivision.server import tactical_web_dashboard as dash
         import types as _t
         self.SS.TELEGRAM_BOT_TOKEN = "TOPSECRET"
         fake = _t.SimpleNamespace(configured=True, sent=3, test=lambda: (True, "ok"))
@@ -179,7 +179,7 @@ class DashboardTests(unittest.TestCase):
             os.remove(p)
 
     def test_models_endpoint_and_selection_validation(self):
-        import tactical_web_dashboard as dash
+        from omnivision.server import tactical_web_dashboard as dash
         import types as _t
         calls = []
 
@@ -188,8 +188,8 @@ class DashboardTests(unittest.TestCase):
                 return {"id": "yolo26x", "label": "YOLO26 XLarge", "loading": None, "error": "", "note": "", "prompts": []}
 
             def request(self, mid, prompts=None):
-                import models
-                from model_manager import ModelBusy
+                from omnivision.core import models
+                from omnivision.core.model_manager import ModelBusy
                 if mid == "busy":
                     raise ModelBusy("yukleniyor")
                 info = models.get(mid)
@@ -218,7 +218,7 @@ class DashboardTests(unittest.TestCase):
             dash.set_model_manager(None)
 
     def test_set_source_rejects_bad_source(self):
-        import tactical_web_dashboard as dash
+        from omnivision.server import tactical_web_dashboard as dash
         dash.set_engine_ref(types.SimpleNamespace(), None)
         try:
             r = self.client.post("/api/command", auth=self.auth, json={"action": "set_source", "source": "file:///etc/passwd"})
@@ -311,8 +311,8 @@ class TargetMenuKeyTests(unittest.TestCase):
     """[S] tusu: open_target_menu 'global' eksikligi yuzunden UnboundLocalError ile cokuyordu."""
 
     def test_open_target_menu_does_not_crash_and_blocks_second_open(self):
-        import target_menu
-        import tk_policy
+        from omnivision.ui import target_menu
+        from omnivision.ui import tk_policy
         orig = (tk_policy.tk_enabled, tk_policy.is_active, tk_policy.submit)
         tk_policy.tk_enabled = lambda: True
         tk_policy.is_active = lambda: False
@@ -337,18 +337,20 @@ class ModelMenuTests(unittest.TestCase):
         def request(self, mid, prompts=None):
             if self.exc: raise self.exc
             self.calls.append((mid, prompts))
-            import models
+            from omnivision.core import models
             return models.get(mid)
         def state(self): return {"id": "yolo26x", "label": "YOLO26 XLarge", "loading": None, "error": "", "note": "", "prompts": []}
 
     def test_rows_mark_current_and_cover_catalog(self):
-        import model_menu, models
+        from omnivision.ui import model_menu
+        from omnivision.core import models
         rs = model_menu.rows("yolo26n")
         self.assertEqual([i for i, _ in rs], [m.id for m in models.CATALOG])
         self.assertTrue(dict(rs)["yolo26n"].startswith(" ●"))
 
     def test_describe_has_description_bars_and_yoloe_hint(self):
-        import model_menu, models
+        from omnivision.ui import model_menu
+        from omnivision.core import models
         t = model_menu.describe(models.get("yolo26n"))
         self.assertIn(models.get("yolo26n").description, t)
         self.assertIn("█████", t)  # hiz 5/5
@@ -356,8 +358,8 @@ class ModelMenuTests(unittest.TestCase):
         self.assertNotIn("virgülle", t)
 
     def test_choose_passes_to_manager_and_reports_errors(self):
-        import model_menu
-        from model_manager import ModelBusy
+        from omnivision.ui import model_menu
+        from omnivision.core.model_manager import ModelBusy
         m = self.FakeMgr()
         ok, _ = model_menu.choose(m, "yolo26n")
         self.assertTrue(ok); self.assertEqual(m.calls[0][0], "yolo26n")
@@ -371,7 +373,7 @@ class ModelMenuTests(unittest.TestCase):
         self.assertEqual(model_menu.choose(m, "z"), (False, "Bilinmeyen model: z"))
 
     def test_banner_loading_then_success_then_expires(self):
-        import model_menu
+        from omnivision.ui import model_menu
         b = model_menu.ModelBanner()
         idle = {"id": "yolo26x", "label": "YOLO26 XLarge", "loading": None, "error": ""}
         self.assertIsNone(b.update(idle, 0))
@@ -383,7 +385,7 @@ class ModelMenuTests(unittest.TestCase):
         self.assertIsNone(b.update(done, 2 + model_menu.BANNER_OK_SEC + 0.1))
 
     def test_banner_error(self):
-        import model_menu
+        from omnivision.ui import model_menu
         b = model_menu.ModelBanner()
         b.update({"id": "a", "loading": "rfdetr-nano", "error": ""}, 0)
         txt, kind = b.update({"id": "a", "loading": None, "error": "indirilemedi"}, 1)
@@ -391,7 +393,8 @@ class ModelMenuTests(unittest.TestCase):
 
     @unittest.skipUnless(importlib.util.find_spec("tkinter") is not None, "tkinter yok")
     def test_open_model_menu_does_not_crash_and_blocks_second_open(self):
-        import model_menu, tk_policy
+        from omnivision.ui import model_menu
+        from omnivision.ui import tk_policy
         orig = (tk_policy.tk_enabled, tk_policy.is_active, tk_policy.submit)
         tk_policy.tk_enabled = lambda: True
         tk_policy.is_active = lambda: False
@@ -410,8 +413,8 @@ class ModelMenuTests(unittest.TestCase):
     @unittest.skipUnless(HAS_HUD, "Pillow yok")
     def test_hud_draws_model_banner_chip(self):
         import numpy as np
-        from omni_ui import TacticalUI
-        from config import SystemState
+        from omnivision.ui.omni_ui import TacticalUI
+        from omnivision.config import SystemState
         ui = TacticalUI()
         frame = np.zeros((720, 1280, 3), np.uint8)
         old = SystemState.MODEL_BANNER
@@ -447,7 +450,7 @@ class PipelineTests(unittest.TestCase):
 
     def test_latest_frame_wins_and_submit_does_not_block(self):
         import time
-        from omni_pipeline import InferencePipeline
+        from omnivision.core.omni_pipeline import InferencePipeline
         det = self.FakeDetector(delay=0.15)
         pl = InferencePipeline(det)
         try:
@@ -465,7 +468,7 @@ class PipelineTests(unittest.TestCase):
             pl.stop()
 
     def test_process_interval_is_respected(self):
-        from omni_pipeline import InferencePipeline
+        from omnivision.core.omni_pipeline import InferencePipeline
         det = self.FakeDetector(interval=3)
         pl = InferencePipeline(det)
         try:
@@ -484,7 +487,7 @@ class PipelineTests(unittest.TestCase):
 
 class ProfilerAndFormatTests(unittest.TestCase):
     def test_stage_profiler_summary(self):
-        from perf import StageProfiler
+        from omnivision.core.perf import StageProfiler
         t = [0.0]
         p = StageProfiler(True, interval=0.25, clock=lambda: t[0])
         p.begin()
@@ -500,13 +503,13 @@ class ProfilerAndFormatTests(unittest.TestCase):
         self.assertIsNone(StageProfiler(False).frame(1))   # kapaliyken sessiz
 
     def test_youtube_format_prefers_h264_720p(self):
-        import omni_engine
+        from omnivision.core import omni_engine
         first = omni_engine.YT_DOWNLOAD_FORMAT.split("/")[0]
         self.assertIn("vcodec^=avc1", first)
         self.assertIn("height<=720", first)
         self.assertIn("fps<=30", first)
         self.assertNotIn("av01", omni_engine.YT_DOWNLOAD_FORMAT)
-        with open(os.path.join(ROOT, "omni_engine.py"), encoding="utf-8") as fh:
+        with open(os.path.join(ROOT, "omnivision", "core", "omni_engine.py"), encoding="utf-8") as fh:
             self.assertIn('_h264.mp4', fh.read())   # eski AV1/4K onbellek dosyalari kullanilmasin
 
 
@@ -552,8 +555,8 @@ class NotifierTests(unittest.TestCase):
         return cond()
 
     def test_photo_and_video_are_sent_as_multipart(self):
-        import omni_notify
-        from config import SystemState as SS
+        from omnivision.core import omni_notify
+        from omnivision.config import SystemState as SS
         fake = FakeTelegram()
         SS.NOTIFY_ENABLED = True
         n = omni_notify.TelegramNotifier("TOKEN123", "42", api_base=fake.url, min_gap=0)
@@ -580,8 +583,8 @@ class NotifierTests(unittest.TestCase):
             fake.close()
 
     def test_retries_on_429_then_succeeds_and_fatal_error_is_not_retried(self):
-        import omni_notify
-        from config import SystemState as SS
+        from omnivision.core import omni_notify
+        from omnivision.config import SystemState as SS
         SS.NOTIFY_ENABLED = True
         fake = FakeTelegram([(429, {"ok": False, "description": "Too Many Requests", "parameters": {"retry_after": 0}}),
                              (200, {"ok": True}),
@@ -602,7 +605,7 @@ class NotifierTests(unittest.TestCase):
             fake.close()
 
     def test_alarm_gate_limits_bursts(self):
-        from omni_notify import AlarmGate
+        from omnivision.core.omni_notify import AlarmGate
         t = [100.0]
         g = AlarmGate(10, clock=lambda: t[0])
         self.assertTrue(g.allow())          # ilk alarm gider
@@ -613,8 +616,8 @@ class NotifierTests(unittest.TestCase):
         self.assertTrue(g.allow())          # 11 sn sonra yine gider
 
     def test_token_never_leaks_in_network_errors_and_inactive_does_not_send(self):
-        import omni_notify
-        from config import SystemState as SS
+        from omnivision.core import omni_notify
+        from omnivision.config import SystemState as SS
         SS.NOTIFY_ENABLED = True
         n = omni_notify.TelegramNotifier("SECRETTOKEN", "1", api_base="http://127.0.0.1:1", min_gap=0, retries=1)
         try:
@@ -641,7 +644,7 @@ class RecorderTests(unittest.TestCase):
         import time
         import numpy as np
         import cv2
-        from omni_recorder import ClipRecorder
+        from omnivision.core.omni_recorder import ClipRecorder
         rec = ClipRecorder(pre_sec=1.0, post_sec=1.0, fps=10, width=320)
         out = os.path.join(tempfile.mkdtemp(), "ALARM_obj1.mp4")
         done = []
@@ -668,7 +671,7 @@ class RecorderTests(unittest.TestCase):
             rec.stop()
 
     def test_recorder_disabled_without_ffmpeg(self):
-        from omni_recorder import ClipRecorder
+        from omnivision.core.omni_recorder import ClipRecorder
         rec = ClipRecorder(ffmpeg="")
         rec.ffmpeg, rec.enabled = None, False
         called = []
@@ -678,7 +681,7 @@ class RecorderTests(unittest.TestCase):
 
 class ClipDatabaseTests(_TempCwd):
     def test_clip_path_roundtrip_and_purge_removes_files(self):
-        import omni_database
+        from omnivision.core import omni_database
         d = tempfile.mkdtemp()
         img, clip = os.path.join(d, "a.jpg"), os.path.join(d, "a.mp4")
         for pth, data in ((img, b"x"), (clip, b"y")):
@@ -700,7 +703,7 @@ class ClipDatabaseTests(_TempCwd):
 
 class ModelCatalogTests(unittest.TestCase):
     def test_catalog_is_consistent(self):
-        import models
+        from omnivision.core import models
         ids = [m.id for m in models.CATALOG]
         self.assertEqual(len(ids), len(set(ids)))
         self.assertIn(models.DEFAULT_ID, ids)
@@ -712,11 +715,11 @@ class ModelCatalogTests(unittest.TestCase):
             self.assertEqual(m.open_vocab, m.family == "yoloe" and not m.prompt_free, m.id)
             self.assertEqual(m.backend == "rfdetr", m.family == "rfdetr", m.id)
         # config'deki varsayilan model katalogda olmali (eski kodla uyum)
-        from config import SystemState
+        from omnivision.config import SystemState
         self.assertIsNotNone(models.by_weights(SystemState.MODEL_NAME))
 
     def test_prompts_are_sanitized(self):
-        import models
+        from omnivision.core import models
         out = models.sanitize_prompts(["  person ", "PERSON", "boat\n\tship", "x" * 100, "", None] + [f"c{i}" for i in range(80)])
         self.assertEqual(out[0], "person")
         self.assertNotIn("PERSON", out)                    # buyuk/kucuk harf tekrari
@@ -739,7 +742,7 @@ class FakeBackend:
 def make_detector(names):
     """Gercek model yuklemeden OmniDetector (yalniz takas mantigini test etmek icin)."""
     import threading
-    from omni_detector import OmniDetector, new_tracker
+    from omnivision.core.omni_detector import OmniDetector, new_tracker
     d = OmniDetector.__new__(OmniDetector)
     d._state_lock, d._infer_lock = threading.RLock(), threading.Lock()
     d.backend = d.model = FakeBackend(names)
@@ -754,7 +757,7 @@ def make_detector(names):
 @unittest.skipUnless(HAS_SV, "supervision/trackers yok")
 class ModelSwapTests(unittest.TestCase):
     def test_swap_remaps_targets_by_name_and_frees_old(self):
-        from config import SystemState as SS
+        from omnivision.config import SystemState as SS
         d = make_detector({0: "person", 2: "car", 8: "boat"})
         old = d.backend
         SS.ACTIVE_TARGET_NAMES, SS.ACTIVE_TARGET_IDS = ["PERSON", "BOAT"], [0, 8]
@@ -772,7 +775,7 @@ class ModelSwapTests(unittest.TestCase):
 class ModelManagerTests(unittest.TestCase):
     def _mgr(self, factory=None, names=None):
         import tempfile
-        from model_manager import ModelManager
+        from omnivision.core.model_manager import ModelManager
         det = make_detector(names or {0: "person"})
         path = os.path.join(tempfile.mkdtemp(), "sel.json")
         return ModelManager(det, selection_path=path, backend_factory=factory or (lambda info, prompts: FakeBackend({0: "person"}, prompts))), det, path
@@ -791,7 +794,7 @@ class ModelManagerTests(unittest.TestCase):
         self.assertEqual(info.id, "yoloe-26s")
         self.assertTrue(self._wait(lambda: det.model_id == "yoloe-26s" and mgr.loading_id is None))
         self.assertEqual(json.load(open(path, encoding="utf-8"))["id"], "yoloe-26s")
-        from model_manager import load_selection
+        from omnivision.core.model_manager import load_selection
         sel = load_selection(path)
         self.assertEqual(sel[0].id, "yoloe-26s")
 
@@ -812,7 +815,7 @@ class ModelManagerTests(unittest.TestCase):
 
     def test_busy_while_loading(self):
         import threading
-        from model_manager import ModelBusy
+        from omnivision.core.model_manager import ModelBusy
         gate = threading.Event()
         mgr, det, _ = self._mgr(lambda info, prompts: (gate.wait(5), FakeBackend({0: "person"}))[1])
         mgr.request("yolo26n")
@@ -824,7 +827,7 @@ class ModelManagerTests(unittest.TestCase):
             self._wait(lambda: mgr.loading_id is None)
 
     def test_rfdetr_needs_package(self):
-        import models
+        from omnivision.core import models
         mgr, det, _ = self._mgr()
         orig = models.rfdetr_available
         models.rfdetr_available = lambda: False
@@ -836,7 +839,7 @@ class ModelManagerTests(unittest.TestCase):
 
     def test_corrupt_selection_file_is_ignored(self):
         import tempfile
-        from model_manager import load_selection
+        from omnivision.core.model_manager import load_selection
         p = os.path.join(tempfile.mkdtemp(), "s.json")
         with open(p, "w", encoding="utf-8") as fh:
             fh.write("{bozuk json")
@@ -854,8 +857,8 @@ def _bus_frame():
 @unittest.skipUnless(HAS_CV2 and os.path.exists(os.path.join(ROOT, "yolo26n.pt")), "yolo26n.pt diskte degil")
 class RealUltralyticsBackendTests(unittest.TestCase):
     def test_yolo26n_detects_people_and_bus(self):
-        import models
-        from omni_backends import build_backend
+        from omnivision.core import models
+        from omnivision.core.omni_backends import build_backend
         b = build_backend(models.get("yolo26n"))
         det = b.predict(_bus_frame())
         found = {b.names[int(c)] for c in det.class_id}
@@ -867,8 +870,8 @@ class RealUltralyticsBackendTests(unittest.TestCase):
 @unittest.skipUnless(HAS_CV2 and os.path.exists(os.path.expanduser("~/.cache/roboflow/models/rf-detr-nano.pth")), "rf-detr-nano agirligi diskte degil")
 class RealRFDETRBackendTests(unittest.TestCase):
     def test_rfdetr_nano_uses_coco_names_correctly(self):
-        import models
-        from omni_backends import build_backend
+        from omnivision.core import models
+        from omnivision.core.omni_backends import build_backend
         b = build_backend(models.get("rfdetr-nano"))
         det = b.predict(_bus_frame())
         found = {b.names[int(c)] for c in det.class_id}
@@ -880,7 +883,7 @@ class RealRFDETRBackendTests(unittest.TestCase):
 class ThemeSyncTests(unittest.TestCase):
     def test_css_matches_python_palette(self):
         import re
-        from theme import PALETTE
+        from omnivision.ui.theme import PALETTE
         with open(os.path.join(ROOT, "web", "src", "theme.css"), encoding="utf-8") as fh:
             css = fh.read()
         found = dict(re.findall(r"--([a-z-]+):\s*(#[0-9a-fA-F]{6});", css))
@@ -892,8 +895,8 @@ class ThemeSyncTests(unittest.TestCase):
 class HudTests(unittest.TestCase):
     def test_hud_fits_every_resolution(self):
         import numpy as np
-        import omni_ui
-        from config import SystemState as SS
+        from omnivision.ui import omni_ui
+        from omnivision.config import SystemState as SS
         SS.SHOW_DASHBOARD = True
         SS.ACTIVE_TARGET_NAMES = ["PERSON", "BOAT", "CAR", "BICYCLE", "MOTORCYCLE", "TRUCK", "BUS", "TRAIN"]
         SS.CURRENT_SOURCE_LABEL = "YT-VOD: https://www.youtube.com/watch?v=" + "x" * 80
@@ -913,8 +916,8 @@ class HudTests(unittest.TestCase):
 
     def test_hud_does_not_mutate_input_frame(self):
         import numpy as np
-        import omni_ui
-        from config import SystemState as SS
+        from omnivision.ui import omni_ui
+        from omnivision.config import SystemState as SS
         SS.SHOW_DASHBOARD = True
         frame = np.full((480, 854, 3), 77, np.uint8)
         before = frame.copy()
@@ -922,7 +925,7 @@ class HudTests(unittest.TestCase):
         self.assertTrue((frame == before).all())   # engine/dedektor ile paylasilan kare bozulmamali
 
     def test_text_helpers(self):
-        from hud_text import get_font, wrap_text, fit_text, text_width
+        from omnivision.ui.hud_text import get_font, wrap_text, fit_text, text_width
         f = get_font("sans", 15)
         lines = wrap_text("PERSON, BOAT, CAR, BICYCLE, MOTORCYCLE, TRUCK", f, 120, max_lines=2)
         self.assertLessEqual(len(lines), 2)
@@ -933,7 +936,7 @@ class HudTests(unittest.TestCase):
 @unittest.skipUnless(HAS_SV, "supervision kurulu degil")
 class ZoneScalingTests(unittest.TestCase):
     def test_zone_scales_with_frame_size(self):
-        from omni_detector import OmniDetector
+        from omnivision.core.omni_detector import OmniDetector
         d = OmniDetector.__new__(OmniDetector)
         d._build_zones(640, 360)  # 1280x720'nin yarisi
         poly = d.zone_instances[0].polygon

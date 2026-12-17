@@ -10,9 +10,9 @@ import logging
 import threading
 from pathlib import Path
 
-import models
-from config import SystemState
-from omni_backends import build_backend
+from omnivision.core import models
+from omnivision.config import SystemState
+from omnivision.core.omni_backends import build_backend
 
 logger = logging.getLogger("OmniVision")
 SELECTION_FILE = Path(SystemState.BASE_DIR) / "model_selection.json"

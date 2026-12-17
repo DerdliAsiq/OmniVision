@@ -76,9 +76,9 @@ HEADLESS=1 python main.py
 Diagnostics:
 
 ```shell
-python test_project.py
+python tests/test_project.py
 python -m unittest discover -s tests -v   # behaviour tests (web/zone tests need fastapi+httpx / supervision)
-python test_mic.py   # microphone check for Voice C2
+python tools/test_mic.py   # microphone check for Voice C2
 ```
 
 ## Web terminal
@@ -135,7 +135,7 @@ Enable with `[V]`, then prefix every command with the `alfa` wake word (example:
 | `alfa panel aç` | Show HUD |
 | `alfa panel gizle` / `alfa panel kapat` | Hide HUD |
 
-Requires `PyAudio`. If the engine reports not ready, check `pip install PyAudio` and `python test_mic.py`. Model files live in `whisper_model_local/` (not committed; fetched on first run).
+Requires `PyAudio`. If the engine reports not ready, check `pip install PyAudio` and `python tools/test_mic.py`. Model files live in `whisper_model_local/` (not committed; fetched on first run).
 
 ## Configuration
 

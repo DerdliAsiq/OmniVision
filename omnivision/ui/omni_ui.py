@@ -22,9 +22,9 @@ try:
 except ImportError:
     pygame = None
 
-from config import SystemState
-from theme import PALETTE as P, BGR
-from hud_text import get_font, text_width, wrap_text, fit_text
+from omnivision.config import SystemState
+from omnivision.ui.theme import PALETTE as P, BGR
+from omnivision.ui.hud_text import get_font, text_width, wrap_text, fit_text
 
 ALARM_HOLD_SEC = 1.5  # son tehditten sonra alarm bandi bu kadar ekranda kalir (titreme olmasin)
 

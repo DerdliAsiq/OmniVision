@@ -9,7 +9,7 @@ try:
     import speech_recognition as sr
 except ImportError:
     sr = None
-from config import SystemState
+from omnivision.config import SystemState
 
 os.environ["PYTHONIOENCODING"] = "utf-8"
 os.environ["PYTHONUTF8"] = "1"
@@ -56,7 +56,7 @@ class OmniVoice:
         try:
             from pathlib import Path as _P
             try:
-                from config import SystemState as _SS
+                from omnivision.config import SystemState as _SS
                 model_dir = str(_P(str(_SS.BASE_DIR)) / "whisper_model_local")
             except Exception:
                 model_dir = "whisper_model_local"

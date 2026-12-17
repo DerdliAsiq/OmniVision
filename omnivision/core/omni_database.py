@@ -2,10 +2,11 @@ import sqlite3
 import threading
 import queue
 import os
+from pathlib import Path
 import time
 from datetime import datetime, timedelta
 import logging
-from config import SystemState
+from omnivision.config import SystemState
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("OmniVision")
@@ -17,7 +18,7 @@ class OmniDatabase:
         try:
             base = str(SystemState.BASE_DIR)
         except Exception:
-            base = os.path.dirname(os.path.abspath(__file__))
+            base = str(Path(__file__).resolve().parents[2])
         if db_name is None:
             try:
                 self.db_name = str(SystemState.DB_PATH)

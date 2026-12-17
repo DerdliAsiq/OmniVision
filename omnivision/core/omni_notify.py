@@ -15,7 +15,7 @@ import urllib.error
 import urllib.request
 import uuid
 
-from config import SystemState
+from omnivision.config import SystemState
 
 logger = logging.getLogger("OmniVision")
 MAX_UPLOAD_BYTES = 49 * 1024 * 1024  # Telegram bot sinir: 50 MB

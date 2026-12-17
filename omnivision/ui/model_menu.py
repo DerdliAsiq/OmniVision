@@ -7,10 +7,10 @@ Veri/mantik kisimlari (rows/describe/choose/ModelBanner) Tk'siz test edilebilir.
 import threading
 import time
 
-import models
-import tk_policy
-import tk_theme
-from model_manager import ModelBusy
+from omnivision.core import models
+from omnivision.ui import tk_policy
+from omnivision.ui import tk_theme
+from omnivision.core.model_manager import ModelBusy
 
 _menu_lock = threading.Lock()
 _menu_open = False

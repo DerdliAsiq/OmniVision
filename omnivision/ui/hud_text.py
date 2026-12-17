@@ -8,7 +8,7 @@ from functools import lru_cache
 
 from PIL import ImageFont
 
-_HERE = os.path.dirname(os.path.abspath(__file__))
+_HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))  # proje koku: fonts/ burada
 
 _CANDIDATES = {
     "sans": [

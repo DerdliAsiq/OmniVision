@@ -105,7 +105,7 @@ def cache_paths(info):
     if info.backend == "rfdetr":
         short = info.id.split("-", 1)[1]  # nano/small/medium/large
         return [Path.home() / ".cache" / "roboflow" / "models" / f"rf-detr-{short}.pth"]
-    from config import SystemState
+    from omnivision.config import SystemState
     base = Path(SystemState.BASE_DIR)
     return [base / info.weights, Path.cwd() / info.weights, base / (Path(info.weights).stem + ".engine")]
 

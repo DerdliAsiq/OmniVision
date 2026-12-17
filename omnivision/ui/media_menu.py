@@ -4,12 +4,12 @@ import threading
 import tkinter as tk
 from tkinter import messagebox
 
-from config import SystemState
-import tk_policy
-import tk_theme
+from omnivision.config import SystemState
+from omnivision.ui import tk_policy
+from omnivision.ui import tk_theme
 
 try:
-    from omni_engine import list_local_videos
+    from omnivision.core.omni_engine import list_local_videos
 except ImportError:
     def list_local_videos():
         return []

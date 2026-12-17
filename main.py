@@ -4,23 +4,23 @@ import logging
 import threading
 import uvicorn
 import os
-from omni_engine import OmniEngine
-from omni_detector import OmniDetector
-from omni_pipeline import InferencePipeline
-from omni_recorder import ClipRecorder
-from omni_notify import TelegramNotifier, AlarmGate
-from model_manager import ModelManager, load_selection
-from perf import StageProfiler
-from omni_ui import TacticalUI
-from omni_database import OmniDatabase
-from omni_voice import OmniVoice 
-from omni_lidar import OmniLidar
-from config import SystemState
-from target_menu import open_target_menu
-from media_menu import open_media_menu
-from model_menu import open_model_menu, ModelBanner
-import tactical_web_dashboard
-import tk_policy
+from omnivision.core.omni_engine import OmniEngine
+from omnivision.core.omni_detector import OmniDetector
+from omnivision.core.omni_pipeline import InferencePipeline
+from omnivision.core.omni_recorder import ClipRecorder
+from omnivision.core.omni_notify import TelegramNotifier, AlarmGate
+from omnivision.core.model_manager import ModelManager, load_selection
+from omnivision.core.perf import StageProfiler
+from omnivision.ui.omni_ui import TacticalUI
+from omnivision.core.omni_database import OmniDatabase
+from omnivision.hardware.omni_voice import OmniVoice 
+from omnivision.hardware.omni_lidar import OmniLidar
+from omnivision.config import SystemState
+from omnivision.ui.target_menu import open_target_menu
+from omnivision.ui.media_menu import open_media_menu
+from omnivision.ui.model_menu import open_model_menu, ModelBanner
+from omnivision.server import tactical_web_dashboard
+from omnivision.ui import tk_policy
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("OmniVision")
@@ -78,7 +78,7 @@ def main():
             # Kamera yoksa Video_Analiz'deki ilk videoya dus (saha/offline modu).
             logger.warning(f"Kamera acilamadi ({cam_err}). Video_Analiz taraniyor...")
             try:
-                from omni_engine import list_local_videos
+                from omnivision.core.omni_engine import list_local_videos
                 vids = list_local_videos()
             except Exception:
                 vids = []

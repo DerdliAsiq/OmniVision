@@ -20,7 +20,7 @@ class SystemState:
     MODEL_NAME = "yolo26x"
 
     # [SIFIR HATA] Çapraz platform uyumlu mutlak dizin yönetimi
-    BASE_DIR = Path(__file__).parent.absolute()
+    BASE_DIR = Path(__file__).resolve().parent.parent  # proje koku (omnivision/ paketinin ustu)
     # Kanit fotograflari: repo'daki evidence_captures/ klasoru ile ayni (tek kaynak).
     EVIDENCE_DIR = str(BASE_DIR / "evidence_captures")
     # Video analiz klasoru: kullanicinin attigi videolar buradan okunur (tek kaynak).

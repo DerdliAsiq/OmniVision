@@ -15,7 +15,7 @@ hazirlik yapmaya yarar.
 import sys
 from pathlib import Path
 
-from config import SystemState
+from omnivision.config import SystemState
 
 
 def download(model_name=None):

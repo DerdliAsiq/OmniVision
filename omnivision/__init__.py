@@ -9,7 +9,7 @@ __author__ = "DerdliAsiq"
 
 # Versiyonun tek kaynagi: config.SystemState.VERSION
 try:
-    from config import SystemState as _SystemState
+    from omnivision.config import SystemState as _SystemState
 
     __version__ = _SystemState.VERSION
 except Exception:

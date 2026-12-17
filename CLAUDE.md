@@ -14,17 +14,17 @@ pip install -r requirements.txt        # manual: install CUDA torch first (see h
 python download_model.py [model_name]  # pre-fetch <MODEL_NAME>.pt into CWD
 python main.py                         # OpenCV window + web server on 127.0.0.1:8000
 HEADLESS=1 python main.py              # web only, no window, no keyboard hotkeys
-python test_project.py                 # validation suite (9 checks, mostly source-text asserts), exit code 0/1
+python tests/test_project.py           # validation suite (9 checks, mostly source-text asserts), exit code 0/1
 python -m unittest discover -s tests -v  # behaviour tests; web/zone tests skip if fastapi+httpx / supervision missing
-python test_mic.py                     # microphone check for Voice C2
+python tools/test_mic.py                # microphone check for Voice C2
 python tools/compare_models.py Video_Analiz/x.mp4 --models yolo26n,yolo26x,rfdetr-nano   # per-model ms/frame, detections, agreement with the first model, sample frames in compare_out/
 python tools/bench.py Video_Analiz/x.mp4 --seconds 20   # headless pipeline benchmark: per-stage ms + on-screen FPS (--sync / --max-width 0 / --model for comparisons)
 ```
 
-There is no linter or build step. `test_project.py` is a hand-rolled `ValidationSuite` (each `test_N` is a property returning a callable); `tests/test_core.py` holds the stdlib `unittest` behaviour tests. Run one `ValidationSuite` check like this:
+There is no linter or build step. `tests/test_project.py` is a hand-rolled `ValidationSuite` (each `test_N` is a property returning a callable); `tests/test_core.py` holds the stdlib `unittest` behaviour tests. Run one `ValidationSuite` check like this:
 
 ```bash
-python -c "from test_project import ValidationSuite as V; s=V(); s.test_3(); print(s.passed, s.failed)"
+python -c "import sys; sys.path.insert(0,'tests'); from test_project import ValidationSuite as V; s=V(); s.test_3(); print(s.passed, s.failed)"
 ```
 
 Web UI (Preact + Vite): sources in `web/`, the built output is committed in `static/` and served by FastAPI, so running the app needs no Node. After editing `web/src`: `cd web && npm install && npm run build` (dev server with API proxy: `npm run dev`).
@@ -32,6 +32,8 @@ Web UI (Preact + Vite): sources in `web/`, the built output is committed in `sta
 OS deps: `tk` (Tk menus), `ffmpeg` (alarm clips; `start.py` installs it) and `mpg123`. YouTube sources need `yt-dlp` and Node.js.
 
 ## Architecture
+
+**Layout:** only the entry points live in the repo root: `main.py`, `start.py` and `download_model.py`. All code is the `omnivision` package, imported as `from omnivision.core.omni_engine import ...`: `omnivision/config.py` (`SystemState`, `BASE_DIR` = repo root), `core/` (engine, detector, backends, pipeline, models, model_manager, perf, database, recorder, notify), `ui/` (HUD, hud_text, theme, Tk menus, tk_policy, tk_theme), `hardware/` (voice, lidar), `server/` (the FastAPI dashboard). Data stays in the repo root, resolved through `SystemState.BASE_DIR` (never `__file__`-relative to a module): `.env`, `*.pt`, `*.db`, `Video_Analiz/`, `evidence_captures/`, `c2_audio/`, `alarm.mp3`, `static/`, `fonts/`, `model_selection.json`. File names below are given without the package folder.
 
 **Shared global state is `config.SystemState`**: a class with mutable class attributes, never instantiated. Hotkeys, the web `/api/command`, voice commands and the Tk menus all toggle flags on it (`ALARM_MODE`, `TRACKING_ACTIVE`, `ACTIVE_TARGET_IDS`, `POLYGON_ZONES_ACTIVE`, …). The detector, UI and engine read those flags every frame. `config.py` calls `load_dotenv()`, so it reads `.env` at import time. It is the single source for `VERSION`, `MODEL_NAME`, `DB_PATH`, `EVIDENCE_DIR`, `VIDEO_DIR`; `__init__.py`, the detector and the tests read from it. Do not hardcode these values elsewhere.
 
