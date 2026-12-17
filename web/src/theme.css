@@ -1,0 +1,16 @@
+/* Degerler theme.py ile ayni olmali (tests/test_core.py eslesmeyi dogrular). */
+:root {
+  --bg-void: #050608;
+  --panel: #0a0e17;
+  --panel-raised: #111827;
+  --border: #083945;
+  --text: #e2e8f0;
+  --muted: #64748b;
+  --off: #334155;
+  --accent: #00e5ff;
+  --danger: #ff2a2a;
+  --warning: #ffb700;
+  --success: #00ff66;
+  --font-ui: 'Rajdhani', 'Segoe UI', system-ui, sans-serif;
+  --font-mono: 'Share Tech Mono', ui-monospace, 'DejaVu Sans Mono', monospace;
+}

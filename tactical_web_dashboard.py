@@ -56,6 +56,16 @@ def verify_credentials(credentials: HTTPBasicCredentials = Depends(security)):
 if not os.path.exists(SystemState.EVIDENCE_DIR):
     os.makedirs(SystemState.EVIDENCE_DIR)
 
+STATIC_DIR = Path(__file__).parent / "static"
+
+@app.get("/assets/{name:path}")
+async def web_asset(name: str, credentials: HTTPBasicCredentials = Depends(verify_credentials)):
+    base = (STATIC_DIR / "assets").resolve()
+    p = (base / name).resolve()
+    if base not in p.parents or not p.is_file():
+        raise HTTPException(status_code=404, detail="Bulunamadi")
+    return FileResponse(p)
+
 @app.get("/evidence_captures/{name}")
 async def evidence_file(name: str, credentials: HTTPBasicCredentials = Depends(verify_credentials)):
     base = Path(SystemState.EVIDENCE_DIR).resolve()
@@ -179,7 +189,7 @@ def system_volume_control(action_type):
 @app.post("/api/command")
 async def execute_command(cmd: CommandData, credentials: HTTPBasicCredentials = Depends(verify_credentials)):
     action = cmd.action
-    allowed = {"toggle_alarm", "toggle_hud", "toggle_track", "set_targets", "set_source",
+    allowed = {"toggle_alarm", "toggle_hud", "toggle_track", "toggle_zones", "toggle_lidar", "set_targets", "set_source",
                "play_pause", "toggle_pause", "seek_fwd", "seek_back", "seek",
                "vol_up", "vol_down", "vol_mute", "vol_max"}
     if action not in allowed:
@@ -187,6 +197,8 @@ async def execute_command(cmd: CommandData, credentials: HTTPBasicCredentials = 
     if action == "toggle_alarm": SystemState.ALARM_MODE = not SystemState.ALARM_MODE
     elif action == "toggle_hud": SystemState.SHOW_DASHBOARD = not SystemState.SHOW_DASHBOARD
     elif action == "toggle_track": SystemState.TRACKING_ACTIVE = not SystemState.TRACKING_ACTIVE
+    elif action == "toggle_zones": SystemState.POLYGON_ZONES_ACTIVE = not SystemState.POLYGON_ZONES_ACTIVE
+    elif action == "toggle_lidar": SystemState.LIDAR_ACTIVE = not SystemState.LIDAR_ACTIVE
     elif action == "set_targets" and cmd.payload is not None:
         try:
             ids = [int(i) for i in cmd.payload]
@@ -299,6 +311,51 @@ async def list_media(credentials: HTTPBasicCredentials = Depends(verify_credenti
             "pending": info.get("pending", str(getattr(SystemState, "CONNECTING_LABEL", ""))),
             "connect_error": info.get("connect_error", str(getattr(SystemState, "CONNECT_ERROR", "")))}
 
+def _state_payload():
+    """Arayuzun tek okuma noktasi: tum dugme/gosterge durumlari."""
+    SS = SystemState
+    info = {}
+    try:
+        if _engine_ref is not None and hasattr(_engine_ref, "get_playback_info"):
+            info = _engine_ref.get_playback_info()
+    except Exception:
+        info = {}
+    last = dict(getattr(SS, "LAST_ALARM", {}) or {})
+    return {
+        "version": str(SS.VERSION),
+        "fps": round(float(getattr(SS, "CURRENT_FPS", 0.0) or 0.0), 1),
+        "engine_ready": _engine_ref is not None,
+        "alarm_mode": bool(SS.ALARM_MODE),
+        "hud": bool(SS.SHOW_DASHBOARD),
+        "tracking": bool(SS.TRACKING_ACTIVE),
+        "voice": bool(SS.VOICE_COMMANDS_ACTIVE),
+        "zones": bool(SS.POLYGON_ZONES_ACTIVE),
+        "threat": bool(SS.IS_THREAT_DETECTED),
+        "targets": {"ids": list(SS.ACTIVE_TARGET_IDS), "names": list(SS.ACTIVE_TARGET_NAMES)},
+        "lidar": {"active": bool(SS.LIDAR_ACTIVE), "distance": SS.LIDAR_DISTANCE,
+                  "simulated": bool(getattr(SS, "LIDAR_SIMULATED", False))},
+        "source": {
+            "label": info.get("label") or str(getattr(SS, "CURRENT_SOURCE_LABEL", "")),
+            "type": info.get("source_type") or str(getattr(SS, "SOURCE_TYPE", "camera")),
+            "connecting": bool(info.get("connecting", getattr(SS, "CONNECTING", False))),
+            "pending": str(info.get("pending", getattr(SS, "CONNECTING_LABEL", ""))),
+            "error": str(info.get("connect_error", getattr(SS, "CONNECT_ERROR", ""))),
+        },
+        "playback": {
+            "paused": bool(info.get("paused", getattr(SS, "PLAY_PAUSED", False))),
+            "seekable": bool(info.get("seekable", getattr(SS, "SEEKABLE", False))),
+            "pos": float(info.get("pos", getattr(SS, "PLAY_POS_SEC", 0.0))),
+            "dur": float(info.get("dur", getattr(SS, "PLAY_DUR_SEC", 0.0))),
+        },
+        "alarm": {"count": int(getattr(SS, "ALARM_EVENT_COUNT", 0)),
+                  "last_ts": float(last.get("ts", 0.0)), "last_label": str(last.get("label", "")),
+                  "last_image": str(last.get("image", "")), "last_id": last.get("id")},
+    }
+
+@app.get("/api/state")
+def get_state(credentials: HTTPBasicCredentials = Depends(verify_credentials)):
+    return _state_payload()
+
 @app.get("/api/classes")
 async def get_model_classes(credentials: HTTPBasicCredentials = Depends(verify_credentials)):
     return SystemState.MODEL_CLASSES
@@ -395,7 +452,10 @@ _dashboard_html_cache = {"mtime": None, "content": None}
 
 @app.get("/", response_class=HTMLResponse)
 async def serve_dashboard(credentials: HTTPBasicCredentials = Depends(verify_credentials)):
-    html_path = Path(__file__).parent / "templates" / "index.html"
+    # Derlenmis Preact arayuzu (web/ -> static/) varsa onu, yoksa eski sablonu servis et.
+    html_path = STATIC_DIR / "index.html"
+    if not html_path.is_file():
+        html_path = Path(__file__).parent / "templates" / "index.html"
     try:
         mtime = html_path.stat().st_mtime
     except Exception:

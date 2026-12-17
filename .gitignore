@@ -47,3 +47,5 @@ token.txt
 *.tar.gz
 *.jpg
 *.png
+# Web arayuzu kaynak bagimliliklari (derlenmis cikti static/ repoda)
+web/node_modules/

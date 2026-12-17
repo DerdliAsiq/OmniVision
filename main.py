@@ -187,7 +187,8 @@ def main():
             new_time = time.time()
             fps = 1 / (new_time - prev_time) if (new_time - prev_time) > 0 else 0
             prev_time = new_time
-            
+            SystemState.CURRENT_FPS = fps
+
             final_frame = ui.draw_dashboard(processed_frame, fps, engine, inference_ms)
             
             curr_time = time.time()
@@ -235,6 +236,9 @@ def main():
                         )
                         if accepted:
                             prev_snap = curr_time
+                            SystemState.ALARM_EVENT_COUNT += 1
+                            SystemState.LAST_ALARM = {"ts": curr_time, "label": t['label'],
+                                                      "image": img_filename, "id": obj_id}
                             try:
                                 threading.Thread(target=save_evidence_async, args=(img_path, final_frame.copy()), daemon=True).start()
                             except Exception:

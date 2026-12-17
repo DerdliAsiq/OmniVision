@@ -53,6 +53,10 @@ class SystemState:
     LOG_COOLDOWN = 3.0  # [YAMA] Veritabanı darboğazını ve çökmeyi engelleyen bekleme süresi
     # Ayni nesne icin ALARM kanit JPG'si en sik bu aralikta (sn) kaydedilir (disk sismesini onler).
     ALARM_SNAPSHOT_INTERVAL = 30.0
+    # Arayuz durumu (main.py gunceller, /api/state okur).
+    CURRENT_FPS = 0.0
+    ALARM_EVENT_COUNT = 0
+    LAST_ALARM = {"ts": 0.0, "label": "", "image": "", "id": None}
     # Takip oturumu: ByteTrack ID'leri kaynak degisince/yeniden baslayinca 1'den baslar.
     # DB'de (object_id, session) cifti nesneyi tekillestirir (detector.reset_history yeniler).
     TRACK_SESSION = int(time.time() * 1000)
