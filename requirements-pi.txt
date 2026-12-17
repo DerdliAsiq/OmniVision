@@ -19,3 +19,4 @@ SpeechRecognition
 PyAudio
 faster-whisper
 yt-dlp
+Pillow

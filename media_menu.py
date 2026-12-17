@@ -6,6 +6,7 @@ from tkinter import messagebox
 
 from config import SystemState
 import tk_policy
+import tk_theme
 
 try:
     from omni_engine import list_local_videos
@@ -213,40 +214,40 @@ def _open_media_menu_blocking(engine=None, detector=None):
     root.title("OMNIVISION - GORUNTU KAYNAGI")
     root.geometry("520x780")
     root.attributes('-topmost', True)
-    root.configure(bg="#121212")
+    root.configure(bg=tk_theme.BG)
 
     cur = engine.get_source_label() if engine is not None else str(SystemState.CURRENT_SOURCE_LABEL)
-    tk.Label(root, text="[ GORUNTU KAYNAGI SEC ]", font=("Courier", 14, "bold"),
-             bg="#121212", fg="#00ff00").pack(pady=10)
-    tk.Label(root, text=f"Mevcut: {cur}", font=("Courier", 10, "bold"),
-             bg="#121212", fg="#00ffff", wraplength=480, justify="center").pack(pady=(0, 8))
+    tk.Label(root, text="[ GORUNTU KAYNAGI SEC ]", font=(tk_theme.MONO, 14, "bold"),
+             bg=tk_theme.BG, fg=tk_theme.ACCENT).pack(pady=10)
+    tk.Label(root, text=f"Mevcut: {cur}", font=(tk_theme.MONO, 10, "bold"),
+             bg=tk_theme.BG, fg=tk_theme.ACCENT, wraplength=480, justify="center").pack(pady=(0, 8))
 
     status_var = tk_policy.track_var(root, tk.StringVar(master=root, value="Kamera, Video_Analiz veya URL secin. Video sonsuz dongude oynar."))
-    tk.Label(root, textvariable=status_var, font=("Courier", 9),
-             bg="#121212", fg="#aaaaaa", wraplength=480, justify="center").pack(pady=(0, 8))
+    tk.Label(root, textvariable=status_var, font=(tk_theme.MONO, 9),
+             bg=tk_theme.BG, fg=tk_theme.MUTED, wraplength=480, justify="center").pack(pady=(0, 8))
 
     # --- Kameralar ---
-    cam_frame = tk.LabelFrame(root, text=" CANLI KAMERALAR ", font=("Courier", 10, "bold"),
-                              bg="#121212", fg="#ffb700")
+    cam_frame = tk.LabelFrame(root, text=" CANLI KAMERALAR ", font=(tk_theme.MONO, 10, "bold"),
+                              bg=tk_theme.BG, fg=tk_theme.WARN)
     cam_frame.pack(fill=tk.X, padx=20, pady=5)
     for cam_id in (0, 1, 2):
         b = tk.Button(cam_frame, text=f">>> KAMERA {cam_id} <<<",
-                      font=("Courier", 11, "bold"), bg="#1e1e1e", fg="white",
+                      font=(tk_theme.MONO, 11, "bold"), bg=tk_theme.RAISED, fg=tk_theme.TEXT,
                       relief=tk.FLAT, command=lambda c=cam_id: _apply_source(engine, detector, c, root, status_var))
         b.pack(fill=tk.X, padx=10, pady=3)
 
     # --- Video_Analiz klasoru ---
-    vid_frame = tk.LabelFrame(root, text=" VIDEO_ANALIZ KLASORU (SONSUZ DONGU) ", font=("Courier", 10, "bold"),
-                              bg="#121212", fg="#00ff00")
+    vid_frame = tk.LabelFrame(root, text=" VIDEO_ANALIZ KLASORU (SONSUZ DONGU) ", font=(tk_theme.MONO, 10, "bold"),
+                              bg=tk_theme.BG, fg=tk_theme.ACCENT)
     vid_frame.pack(fill=tk.BOTH, expand=True, padx=20, pady=5)
 
-    list_frame = tk.Frame(vid_frame, bg="#121212")
+    list_frame = tk.Frame(vid_frame, bg=tk_theme.BG)
     list_frame.pack(fill=tk.BOTH, expand=True, padx=10, pady=5)
     scrollbar = tk.Scrollbar(list_frame)
     scrollbar.pack(side=tk.RIGHT, fill=tk.Y)
     listbox = tk.Listbox(list_frame, selectmode=tk.SINGLE, yscrollcommand=scrollbar.set,
-                         font=("Courier", 10), bg="#1e1e1e", fg="#ffffff",
-                         selectbackground="#ff0000", highlightthickness=0)
+                         font=(tk_theme.MONO, 10), bg=tk_theme.RAISED, fg=tk_theme.TEXT,
+                         selectbackground=tk_theme.DANGER, highlightthickness=0)
     listbox.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
     scrollbar.config(command=listbox.yview)
 
@@ -271,16 +272,16 @@ def _open_media_menu_blocking(engine=None, detector=None):
         _apply_source(engine, detector, videos[idx], root, status_var)
 
     tk.Button(vid_frame, text=">>> SECILI VIDEOYU OYNAT (LOOP) <<<",
-              font=("Courier", 11, "bold"), bg="#8b0000", fg="white",
+              font=(tk_theme.MONO, 11, "bold"), bg=tk_theme.DANGER, fg=tk_theme.TEXT,
               relief=tk.FLAT, command=play_selected_video).pack(fill=tk.X, padx=10, pady=5)
 
     # --- Oynatma kontrolleri (duraklat / ileri-geri) ---
-    play_frame = tk.LabelFrame(root, text=" OYNATMA (SPACE / , / .) ", font=("Courier", 10, "bold"),
-                               bg="#121212", fg="#ffb700")
+    play_frame = tk.LabelFrame(root, text=" OYNATMA (SPACE / , / .) ", font=(tk_theme.MONO, 10, "bold"),
+                               bg=tk_theme.BG, fg=tk_theme.WARN)
     play_frame.pack(fill=tk.X, padx=20, pady=5)
     pos_var = tk_policy.track_var(root, tk.StringVar(master=root, value="--:-- / --:--"))
-    tk.Label(play_frame, textvariable=pos_var, font=("Courier", 10, "bold"),
-             bg="#121212", fg="#ffffff").pack(pady=2)
+    tk.Label(play_frame, textvariable=pos_var, font=(tk_theme.MONO, 10, "bold"),
+             bg=tk_theme.BG, fg=tk_theme.TEXT).pack(pady=2)
 
     def _refresh_pos():
         # Once bekleyen gecis sonuclarini uygula (menu kapanmissa dur).
@@ -303,26 +304,26 @@ def _open_media_menu_blocking(engine=None, detector=None):
         # Pencere kapandiysa tekrar zamanlama (invalid command name guard).
         tk_policy.schedule(root, 500, _refresh_pos, root._after_ids)
 
-    btn_row = tk.Frame(play_frame, bg="#121212")
+    btn_row = tk.Frame(play_frame, bg=tk_theme.BG)
     btn_row.pack(fill=tk.X, padx=10, pady=5)
     tk.Button(btn_row, text="⏸/▶ DURAKLAT",
-              font=("Courier", 10, "bold"), bg="#1e1e1e", fg="white", relief=tk.FLAT,
+              font=(tk_theme.MONO, 10, "bold"), bg=tk_theme.RAISED, fg=tk_theme.TEXT, relief=tk.FLAT,
               command=lambda: (engine.toggle_pause() if engine else None, _refresh_pos())).pack(side=tk.LEFT, expand=True, fill=tk.X, padx=2)
     tk.Button(btn_row, text="◀◀ -10sn",
-              font=("Courier", 10, "bold"), bg="#1e1e1e", fg="white", relief=tk.FLAT,
+              font=(tk_theme.MONO, 10, "bold"), bg=tk_theme.RAISED, fg=tk_theme.TEXT, relief=tk.FLAT,
               command=lambda: status_var.set("[+] -10sn" if (engine and engine.seek(-10)) else "[!] Bu kaynakta seek yok (canli).")).pack(side=tk.LEFT, expand=True, fill=tk.X, padx=2)
     tk.Button(btn_row, text="+10sn ▶▶",
-              font=("Courier", 10, "bold"), bg="#1e1e1e", fg="white", relief=tk.FLAT,
+              font=(tk_theme.MONO, 10, "bold"), bg=tk_theme.RAISED, fg=tk_theme.TEXT, relief=tk.FLAT,
               command=lambda: status_var.set("[+] +10sn" if (engine and engine.seek(10)) else "[!] Bu kaynakta seek yok (canli).")).pack(side=tk.LEFT, expand=True, fill=tk.X, padx=2)
     _refresh_pos()
 
     # --- RTSP (canli, dusuk gecikme) ---
-    rtsp_frame = tk.LabelFrame(root, text=" RTSP CANLI (SEEK YOK) ", font=("Courier", 10, "bold"),
-                               bg="#121212", fg="#ff8800")
+    rtsp_frame = tk.LabelFrame(root, text=" RTSP CANLI (SEEK YOK) ", font=(tk_theme.MONO, 10, "bold"),
+                               bg=tk_theme.BG, fg=tk_theme.WARN)
     rtsp_frame.pack(fill=tk.X, padx=20, pady=5)
     rtsp_var = tk_policy.track_var(root, tk.StringVar(master=root))
-    rtsp_entry = tk.Entry(rtsp_frame, textvariable=rtsp_var, font=("Courier", 10),
-                          bg="#1e1e1e", fg="#ffffff", insertbackground="white", relief=tk.FLAT)
+    rtsp_entry = tk.Entry(rtsp_frame, textvariable=rtsp_var, font=(tk_theme.MONO, 10),
+                          bg=tk_theme.RAISED, fg=tk_theme.TEXT, insertbackground="white", relief=tk.FLAT)
     rtsp_entry.pack(fill=tk.X, padx=10, pady=5)
     rtsp_entry.insert(0, "rtsp://ip:554/stream")
 
@@ -334,16 +335,16 @@ def _open_media_menu_blocking(engine=None, detector=None):
         _apply_source(engine, detector, url, root, status_var)
 
     tk.Button(rtsp_frame, text=">>> RTSP BAGLAN <<<",
-              font=("Courier", 11, "bold"), bg="#663300", fg="white",
+              font=(tk_theme.MONO, 11, "bold"), bg=tk_theme.BORDER, fg=tk_theme.TEXT,
               relief=tk.FLAT, command=play_rtsp).pack(fill=tk.X, padx=10, pady=5)
 
     # --- YouTube (VOD indirilir / LIVE direkt) ---
-    yt_frame = tk.LabelFrame(root, text=" YOUTUBE (VOD=indir+loop / LIVE=direkt) ", font=("Courier", 10, "bold"),
-                             bg="#121212", fg="#00ffff")
+    yt_frame = tk.LabelFrame(root, text=" YOUTUBE (VOD=indir+loop / LIVE=direkt) ", font=(tk_theme.MONO, 10, "bold"),
+                             bg=tk_theme.BG, fg=tk_theme.ACCENT)
     yt_frame.pack(fill=tk.X, padx=20, pady=5)
     url_var = tk_policy.track_var(root, tk.StringVar(master=root))
-    url_entry = tk.Entry(yt_frame, textvariable=url_var, font=("Courier", 10),
-                         bg="#1e1e1e", fg="#ffffff", insertbackground="white", relief=tk.FLAT)
+    url_entry = tk.Entry(yt_frame, textvariable=url_var, font=(tk_theme.MONO, 10),
+                         bg=tk_theme.RAISED, fg=tk_theme.TEXT, insertbackground="white", relief=tk.FLAT)
     url_entry.pack(fill=tk.X, padx=10, pady=5)
     url_entry.insert(0, "https://youtube.com/watch?v=...")
 
@@ -356,11 +357,11 @@ def _open_media_menu_blocking(engine=None, detector=None):
         _apply_source(engine, detector, url, root, status_var)
 
     tk.Button(yt_frame, text=">>> YOUTUBE BAGLAN <<<",
-              font=("Courier", 11, "bold"), bg="#003366", fg="white",
+              font=(tk_theme.MONO, 11, "bold"), bg=tk_theme.BORDER, fg=tk_theme.TEXT,
               relief=tk.FLAT, command=play_url).pack(fill=tk.X, padx=10, pady=5)
 
-    tk.Label(root, text=f"Klasor: {SystemState.VIDEO_DIR}", font=("Courier", 8),
-             bg="#121212", fg="#666666", wraplength=480).pack(pady=5)
+    tk.Label(root, text=f"Klasor: {SystemState.VIDEO_DIR}", font=(tk_theme.MONO, 8),
+             bg=tk_theme.BG, fg=tk_theme.MUTED, wraplength=480).pack(pady=5)
 
     try:
         root.mainloop()

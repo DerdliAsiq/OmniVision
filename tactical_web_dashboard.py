@@ -448,19 +448,10 @@ def wipe_database(credentials: HTTPBasicCredentials = Depends(verify_credentials
                     logger.warning(f"Kanıt dosyası silme hatası: {e}")
     return {"status": "cleared"}
 
-_dashboard_html_cache = {"mtime": None, "content": None}
-
 @app.get("/", response_class=HTMLResponse)
 async def serve_dashboard(credentials: HTTPBasicCredentials = Depends(verify_credentials)):
-    # Derlenmis Preact arayuzu (web/ -> static/) varsa onu, yoksa eski sablonu servis et.
+    # Derlenmis Preact arayuzu (web/ -> static/). Repoda hazir gelir; kaynak degisirse: cd web && npm run build
     html_path = STATIC_DIR / "index.html"
     if not html_path.is_file():
-        html_path = Path(__file__).parent / "templates" / "index.html"
-    try:
-        mtime = html_path.stat().st_mtime
-    except Exception:
-        mtime = None
-    if _dashboard_html_cache["content"] is None or _dashboard_html_cache["mtime"] != mtime:
-        _dashboard_html_cache["content"] = html_path.read_text(encoding="utf-8")
-        _dashboard_html_cache["mtime"] = mtime
-    return _dashboard_html_cache["content"]
+        raise HTTPException(status_code=503, detail="Web arayuzu derlenmemis: cd web && npm install && npm run build")
+    return html_path.read_text(encoding="utf-8")

@@ -24,6 +24,7 @@ if importlib.util.find_spec("dotenv") is None:
 
 HAS_WEB = all(importlib.util.find_spec(m) for m in ("fastapi", "httpx"))
 HAS_SV = importlib.util.find_spec("supervision") is not None
+HAS_HUD = all(importlib.util.find_spec(m) for m in ("PIL", "numpy", "psutil"))
 
 
 class ValidateSourceTests(unittest.TestCase):
@@ -104,6 +105,27 @@ class DashboardTests(unittest.TestCase):
         finally:
             os.remove(p)
 
+    def test_state_endpoint_shape(self):
+        r = self.client.get("/api/state", auth=self.auth)
+        self.assertEqual(r.status_code, 200)
+        j = r.json()
+        for key in ("alarm_mode", "hud", "tracking", "zones", "threat", "fps", "targets", "lidar", "source", "playback", "alarm"):
+            self.assertIn(key, j)
+        self.assertEqual(self.client.get("/api/state").status_code, 401)
+
+    def test_new_toggles_flip_state(self):
+        before = self.client.get("/api/state", auth=self.auth).json()["zones"]
+        self.assertEqual(self.client.post("/api/command", auth=self.auth, json={"action": "toggle_zones"}).status_code, 200)
+        after = self.client.get("/api/state", auth=self.auth).json()["zones"]
+        self.assertNotEqual(before, after)
+        self.client.post("/api/command", auth=self.auth, json={"action": "toggle_zones"})
+
+    def test_index_served_with_auth_only(self):
+        self.assertEqual(self.client.get("/").status_code, 401)
+        r = self.client.get("/", auth=self.auth)
+        self.assertEqual(r.status_code, 200)
+        self.assertIn("text/html", r.headers["content-type"])
+
     def test_set_source_rejects_bad_source(self):
         import tactical_web_dashboard as dash
         dash.set_engine_ref(types.SimpleNamespace(), None)
@@ -112,6 +134,49 @@ class DashboardTests(unittest.TestCase):
             self.assertEqual(r.status_code, 400)
         finally:
             dash.set_engine_ref(None, None)
+
+
+class ThemeSyncTests(unittest.TestCase):
+    def test_css_matches_python_palette(self):
+        import re
+        from theme import PALETTE
+        with open(os.path.join(ROOT, "web", "src", "theme.css"), encoding="utf-8") as fh:
+            css = fh.read()
+        found = dict(re.findall(r"--([a-z-]+):\s*(#[0-9a-fA-F]{6});", css))
+        for name, value in PALETTE.items():
+            self.assertEqual(found.get(name.replace("_", "-")), value, msg=name)
+
+
+@unittest.skipUnless(HAS_HUD, "Pillow/numpy/psutil kurulu degil")
+class HudTests(unittest.TestCase):
+    def test_hud_fits_every_resolution(self):
+        import numpy as np
+        import omni_ui
+        from config import SystemState as SS
+        SS.SHOW_DASHBOARD = True
+        SS.ACTIVE_TARGET_NAMES = ["PERSON", "BOAT", "CAR", "BICYCLE", "MOTORCYCLE", "TRUCK", "BUS", "TRAIN"]
+        SS.CURRENT_SOURCE_LABEL = "YT-VOD: https://www.youtube.com/watch?v=" + "x" * 80
+        SS.IS_THREAT_DETECTED = True
+        ui = omni_ui.TacticalUI()
+        for w, h in ((854, 480), (1280, 720), (1920, 1080), (320, 240)):
+            frame = np.zeros((h, w, 3), np.uint8)
+            out = ui.draw_dashboard(frame, 24.0, None, 30.0)
+            self.assertEqual(out.shape[0], h)
+            self.assertGreater(out.shape[1], w)          # sag panel eklendi
+            self.assertTrue(out[:, w:].any())             # panel bos degil
+        SS.SHOW_DASHBOARD = False
+        self.assertEqual(ui.draw_dashboard(np.zeros((480, 854, 3), np.uint8), 20.0).shape, (480, 854, 3))
+        SS.SHOW_DASHBOARD = True
+        SS.IS_THREAT_DETECTED = False
+        SS.ACTIVE_TARGET_NAMES = []
+
+    def test_text_helpers(self):
+        from hud_text import get_font, wrap_text, fit_text, text_width
+        f = get_font("sans", 15)
+        lines = wrap_text("PERSON, BOAT, CAR, BICYCLE, MOTORCYCLE, TRUCK", f, 120, max_lines=2)
+        self.assertLessEqual(len(lines), 2)
+        self.assertTrue(all(text_width(x, f) <= 125 for x in lines))
+        self.assertLessEqual(text_width(fit_text("ğüşiöçİ" * 20, f, 100), f), 100)
 
 
 @unittest.skipUnless(HAS_SV, "supervision kurulu degil")

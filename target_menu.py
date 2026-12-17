@@ -2,6 +2,7 @@ import threading
 import tkinter as tk
 from config import SystemState
 import tk_policy
+import tk_theme
 
 # Menü mainloop'u bloklayici oldugu icin ayri thread'de acilir (bkz. main.py).
 # Ayni anda tek pencere acik olabilir (medya menusuyle ortak politika).
@@ -44,7 +45,7 @@ def _open_target_menu_blocking():
     root.title("OMNIVISION - HEDEF KONTROL PANELİ")
     root.geometry("450x600")
     root.attributes('-topmost', True) # Her zaman en üstte kal
-    root.configure(bg="#121212")
+    root.configure(bg=tk_theme.BG)
 
     # --- DEMİR HAFIZA (IRON-CLAD MEMORY) ---
     # Listeyi filtrelerken eski seçimlerin silinmemesi için hafıza kümesi
@@ -63,29 +64,29 @@ def _open_target_menu_blocking():
     sorted_classes = sorted(class_map.items(), key=lambda x: x[1].lower())
 
     # --- ARAYÜZ BİLEŞENLERİ ---
-    tk.Label(root, text="[ İZLENECEK HEDEFLERİ SEÇİN ]", font=("Courier", 14, "bold"), bg="#121212", fg="#00ff00").pack(pady=10)
+    tk.Label(root, text="[ İZLENECEK HEDEFLERİ SEÇİN ]", font=(tk_theme.MONO, 14, "bold"), bg=tk_theme.BG, fg=tk_theme.ACCENT).pack(pady=10)
 
     # 1. Arama Çubuğu (Search Radar)
-    search_frame = tk.Frame(root, bg="#121212")
+    search_frame = tk.Frame(root, bg=tk_theme.BG)
     search_frame.pack(fill=tk.X, padx=20, pady=5)
     
-    tk.Label(search_frame, text="[ ARAMA ]:", font=("Courier", 12, "bold"), bg="#121212", fg="#00ffff").pack(side=tk.LEFT)
+    tk.Label(search_frame, text="[ ARAMA ]:", font=(tk_theme.MONO, 12, "bold"), bg=tk_theme.BG, fg=tk_theme.ACCENT).pack(side=tk.LEFT)
     
     search_var = tk_policy.track_var(root, tk.StringVar(master=root))
-    search_entry = tk.Entry(search_frame, textvariable=search_var, font=("Courier", 12, "bold"), 
-                            bg="#1e1e1e", fg="#ffffff", insertbackground="white", relief=tk.FLAT)
+    search_entry = tk.Entry(search_frame, textvariable=search_var, font=(tk_theme.MONO, 12, "bold"), 
+                            bg=tk_theme.RAISED, fg=tk_theme.TEXT, insertbackground=tk_theme.TEXT, relief=tk.FLAT)
     search_entry.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(10, 0))
     search_entry.focus() # Menü açıldığında imleç direkt aramada başlar!
 
     # 2. Liste Çerçevesi
-    frame = tk.Frame(root, bg="#121212")
+    frame = tk.Frame(root, bg=tk_theme.BG)
     frame.pack(fill=tk.BOTH, expand=True, padx=20, pady=5)
 
     scrollbar = tk.Scrollbar(frame)
     scrollbar.pack(side=tk.RIGHT, fill=tk.Y)
 
     listbox = tk.Listbox(frame, selectmode=tk.MULTIPLE, yscrollcommand=scrollbar.set, 
-                         font=("Courier", 12), bg="#1e1e1e", fg="#ffffff", selectbackground="#ff0000", highlightthickness=0)
+                         font=(tk_theme.MONO, 12), bg=tk_theme.RAISED, fg=tk_theme.TEXT, selectbackground=tk_theme.DANGER, highlightthickness=0)
     listbox.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
     scrollbar.config(command=listbox.yview)
 
@@ -130,7 +131,7 @@ def _open_target_menu_blocking():
         tk_policy.safe_close(root, getattr(root, "_after_ids", None), getattr(root, "_trace_pairs", None)) # Arayüzü kapat, karargaha dön
 
     btn = tk.Button(root, text=">>> HEDEFLERİ KİLİTLE <<<", command=apply_selection, 
-                    bg="#8b0000", fg="white", font=("Courier", 14, "bold"), relief=tk.FLAT)
+                    bg=tk_theme.DANGER, fg=tk_theme.TEXT, font=(tk_theme.MONO, 14, "bold"), relief=tk.FLAT)
     btn.pack(pady=15, fill=tk.X, padx=20)
 
     # Başlangıçta listeyi tam doldur

@@ -17,4 +17,4 @@ pyserial
 SpeechRecognition
 PyAudio
 faster-whisper
-yt-dlp
+yt-dlpPillow

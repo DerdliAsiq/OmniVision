@@ -77,7 +77,8 @@ python test_mic.py   # microphone check for Voice C2
 
 Default: `http://127.0.0.1:8000`. LAN bind requires explicit opt-in (see Configuration).
 
-- `GET /` — dashboard (Operations + Intelligence Archive tabs)
+- `GET /` — dashboard (Operations + Intelligence Archive; Preact UI, prebuilt in `static/`)
+- `GET /api/state` — live state of every toggle/indicator (used by the UI)
 - `GET /video_feed` — MJPEG stream
 - `GET /api/logs?q=&limit=100&offset=0` — threat logs (dict rows, paginated)
 - `GET /api/summary` — 24h distinct-object counts
@@ -144,12 +145,23 @@ Copy `.env.example` to `.env`:
 
 Security notes: Basic Auth without TLS, no rate limiting — do not expose to the internet. Use LAN/VPN. `DELETE /api/wipe` is destructive (confirmation in UI + auth required).
 
+## Web UI development
+
+The UI source is in `web/` (Preact + Vite). The built files in `static/` are committed, so running OmniVision needs no Node. To change the UI:
+
+```shell
+cd web && npm install
+npm run dev     # dev server, proxies /api and /video_feed to 127.0.0.1:8000
+npm run build   # writes ../static
+```
+
 ## Dependencies
 
 - `ultralytics` — YOLO core (`config.py: SystemState.MODEL_NAME`)
 - `supervision` — annotators + ByteTrack
 - `fastapi` + `uvicorn` — C2 server
-- `opencv-python` — capture, HUD, MJPEG encoding
+- `opencv-python` — capture, MJPEG encoding
+- `Pillow` — HUD drawing (Turkish glyphs, responsive layout)
 - `torch` — CUDA (`requirements.txt`) or CPU (`requirements-pi.txt`)
 - `faster-whisper`, `SpeechRecognition`, `PyAudio` — Voice C2
 - `pyserial`, `psutil`, `pygame`, `python-dotenv`, `yt-dlp`
