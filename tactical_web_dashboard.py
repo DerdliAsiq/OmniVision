@@ -18,10 +18,11 @@ from pydantic import BaseModel
 from config import SystemState
 
 try:
-    from omni_engine import list_local_videos as _list_local_videos, is_youtube_url as _is_youtube_url
+    from omni_engine import list_local_videos as _list_local_videos, is_youtube_url as _is_youtube_url, validate_source as _validate_source
 except Exception:
     _list_local_videos = None
     _is_youtube_url = None
+    _validate_source = None
 
 app = FastAPI(title="OmniVision C2 Merkezi")
 security = HTTPBasic()
@@ -206,6 +207,12 @@ async def execute_command(cmd: CommandData, credentials: HTTPBasicCredentials = 
             cand = os.path.join(SystemState.VIDEO_DIR, src)
             if os.path.isfile(cand):
                 src = cand
+        # Izinli kaynak degilse (SSRF/arguman enjeksiyonu/dosya sizmasi) acmadan reddet.
+        if _validate_source is not None:
+            try:
+                _validate_source(src)
+            except ValueError as e:
+                raise HTTPException(status_code=400, detail=str(e))
         if hasattr(_engine_ref, "request_switch"):
             # Async: event-loop bloklanmaz, eski yayin akmaya devam eder.
             def _done(ok, payload):

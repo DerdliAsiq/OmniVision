@@ -7,6 +7,7 @@ import threading
 import logging
 import time
 from pathlib import Path
+from urllib.parse import urlparse
 
 try:
     from config import SystemState
@@ -85,6 +86,43 @@ def is_video_file(s):
     return os.path.isfile(p) and p.lower().endswith(_get_supported_exts())
 
 
+ALLOWED_URL_SCHEMES = ("rtsp", "rtmp", "http", "https")
+YOUTUBE_HOSTS = ("youtube.com", "youtu.be", "youtube-nocookie.com")
+
+
+def validate_source(source):
+    """Izinli kaynak degilse ValueError. Izinli: kamera no, Video_Analiz icindeki video,
+    rtsp/rtmp/http(s) URL, YouTube URL (host dogrulamali).
+
+    Neden: bilinmeyen string cv2.VideoCapture'a (ffmpeg protokolleri) ve yt-dlp'ye gidiyordu.
+    """
+    if isinstance(source, int) and not isinstance(source, bool):
+        return
+    s = str(source).strip()
+    if not s:
+        raise ValueError("[X] Bos kaynak.")
+    if s.isdigit():
+        return
+    if s.startswith("-"):
+        raise ValueError("[X] Gecersiz kaynak: '-' ile baslayamaz.")
+    if "://" in s:
+        u = urlparse(s)
+        host = (u.hostname or "").lower()
+        if u.scheme.lower() not in ALLOWED_URL_SCHEMES or not host:
+            raise ValueError(f"[X] Izinsiz URL semasi. Izinli: {', '.join(ALLOWED_URL_SCHEMES)}")
+        if is_youtube_url(s) and not any(host == h or host.endswith("." + h) for h in YOUTUBE_HOSTS):
+            raise ValueError("[X] YouTube URL'i gecersiz host.")
+        return
+    if is_youtube_url(s):
+        raise ValueError("[X] YouTube URL'i http(s):// ile baslamali.")
+    # Yerel dosya: yalniz Video_Analiz icinde, desteklenen uzantida.
+    vdir = os.path.realpath(_get_video_dir())
+    cand = s if os.path.isfile(s) else os.path.join(vdir, os.path.basename(s))
+    real = os.path.realpath(cand)
+    if not (real.startswith(vdir + os.sep) and real.lower().endswith(_get_supported_exts())):
+        raise ValueError("[X] Kaynak Video_Analiz disinda veya desteklenmeyen turde.")
+
+
 JS_RUNTIME_HELP = (
     "YouTube cozumu icin JS calisma ortami (Node.js/Deno) gerekli. "
     "Windows: winget install OpenJS.NodeJS.LTS  |  "
@@ -152,7 +190,7 @@ def resolve_youtube_url(youtube_url, timeout=30):
     ]
     last_err = ""
     for fmt in candidates:
-        cmd = base + js + ["-g", "--no-playlist", "-f", fmt, str(youtube_url)]
+        cmd = base + js + ["-g", "--no-playlist", "-f", fmt, "--", str(youtube_url)]
         try:
             out = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
         except subprocess.TimeoutExpired:
@@ -216,7 +254,8 @@ def download_youtube_to_cache(youtube_url, timeout=180, max_cache_files=10, max_
     # ffmpeg varsa merge yapar, yoksa progressive tek dosya indirir.
     cmd = exe_cmd + ["--js-runtimes", "node", "--js-runtimes", "deno",
                      "--no-playlist", "-f", "mp4/best[height<=720]/best",
-                     "--merge-output-format", "mp4", "-o", target, str(youtube_url)]
+                     "--max-filesize", f"{int(max_file_mb)}M",
+                     "--merge-output-format", "mp4", "-o", target, "--", str(youtube_url)]
     try:
         out = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
     except subprocess.TimeoutExpired:
@@ -409,6 +448,7 @@ class OmniEngine:
         Worker thread icinde cagrilir; takas _swap_built ile atomik yapilir.
         Boylece yavas acilis okuma dongusunu ve ekrani bloklamaz.
         """
+        validate_source(source)
         stype = self._classify(source)
         yt_local = None
         fps = getattr(self, "video_fps", 25.0)
